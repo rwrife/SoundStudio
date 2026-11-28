@@ -23,6 +23,74 @@ export interface AudioMeasurements {
   channels: ChannelMeasurements[]
 }
 
+export interface QuietSpan {
+  startFrame: number
+  endFrame: number
+  /** Highest absolute sample across all channels in the span. */
+  peak: number
+}
+
+export interface QuietSpanAnalysis {
+  algorithm: 'all-channels-quiet-v1'
+  sampleRate: number
+  range: AudioMeasurementRange
+  maximumAmplitude: number
+  minimumDurationFrames: number
+  spans: QuietSpan[]
+}
+
+/** Finds contiguous ranges where every channel stays at or below an explicit amplitude threshold. */
+export function findQuietSpans(
+  channels: readonly Float32Array[],
+  sampleRate: number,
+  range: AudioMeasurementRange,
+  maximumAmplitude: number,
+  minimumDurationMs: number
+): QuietSpanAnalysis {
+  if (!Number.isSafeInteger(sampleRate) || sampleRate <= 0) throw new Error('Sample rate must be a positive integer.')
+  if (channels.length < 1 || channels.length > 8) throw new Error('Audio must have between one and eight channels.')
+  const frames = channels[0].length
+  if (channels.some((channel) => channel.length !== frames)) throw new Error('Audio channels must have equal frame counts.')
+  const { startFrame, endFrame } = range
+  if (!Number.isSafeInteger(startFrame) || !Number.isSafeInteger(endFrame) || startFrame < 0 || endFrame > frames || startFrame >= endFrame) {
+    throw new Error('Measurement range must contain audio frames within the source.')
+  }
+  if (!Number.isFinite(maximumAmplitude) || maximumAmplitude < 0 || maximumAmplitude > 1) {
+    throw new Error('Maximum amplitude must be between zero and one.')
+  }
+  if (!Number.isFinite(minimumDurationMs) || minimumDurationMs <= 0) throw new Error('Minimum duration must be positive and finite.')
+  const minimumDurationFrames = Math.ceil(sampleRate * minimumDurationMs / 1000)
+  if (!Number.isSafeInteger(minimumDurationFrames) || minimumDurationFrames < 1) throw new Error('Minimum duration is outside the supported range.')
+
+  const spans: QuietSpan[] = []
+  let spanStart = -1
+  let spanPeak = 0
+  for (let frame = startFrame; frame < endFrame; frame += 1) {
+    let framePeak = 0
+    for (const channel of channels) {
+      const sample = channel[frame]
+      if (!Number.isFinite(sample) || sample < -1 || sample > 1) throw new Error('Audio contains an invalid normalized PCM sample.')
+      framePeak = Math.max(framePeak, Math.abs(sample))
+    }
+    if (framePeak <= maximumAmplitude) {
+      if (spanStart < 0) spanStart = frame
+      spanPeak = Math.max(spanPeak, framePeak)
+    } else if (spanStart >= 0) {
+      if (frame - spanStart >= minimumDurationFrames) spans.push({ startFrame: spanStart, endFrame: frame, peak: spanPeak })
+      spanStart = -1
+      spanPeak = 0
+    }
+  }
+  if (spanStart >= 0 && endFrame - spanStart >= minimumDurationFrames) {
+    spans.push({ startFrame: spanStart, endFrame, peak: spanPeak })
+  }
+
+  return {
+    algorithm: 'all-channels-quiet-v1', sampleRate, range: { startFrame, endFrame }, maximumAmplitude,
+    minimumDurationFrames, spans
+  }
+}
+
 /** Measures decoded PCM in [-1, 1]; endFrame is exclusive. No audio is modified. */
 export function measureAudio(
   channels: readonly Float32Array[],

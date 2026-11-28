@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
-import { measureAudio } from '../src/shared/audioMeasurements'
+import { findQuietSpans, measureAudio } from '../src/shared/audioMeasurements'
 
 test('measures silence and DC offset without modifying samples', () => {
   const silence = Float32Array.of(0, 0, 0)
@@ -34,6 +34,35 @@ test('counts full-scale samples without classifying clipping or loop quality', (
   assert.equal(report.channels[0].samplePeak, 1)
   assert.equal(report.channels[0].fullScaleSamples, 3)
   assert.equal(report.channels[0].boundaryStep, 0)
+})
+
+test('finds only contiguous spans below an explicit threshold on every channel', () => {
+  const report = findQuietSpans([
+    Float32Array.of(0, 0.1, 0.2, 0, 0, 0, 0, 0.5),
+    Float32Array.of(0, 0.1, 0.3, 0, 0.05, 0, 0, 0.5)
+  ], 1000, { startFrame: 1, endFrame: 7 }, Math.fround(0.1), 2)
+  assert.deepEqual(report, {
+    algorithm: 'all-channels-quiet-v1', sampleRate: 1000, range: { startFrame: 1, endFrame: 7 },
+    maximumAmplitude: Math.fround(0.1), minimumDurationFrames: 2,
+    spans: [
+      { startFrame: 3, endFrame: 7, peak: Math.fround(0.05) }
+    ]
+  })
+})
+
+test('uses a ceiling for minimum duration and retains a qualifying trailing span', () => {
+  const report = findQuietSpans([Float32Array.of(0, 0, 0, 0)], 2000, { startFrame: 0, endFrame: 4 }, 0, 1.1)
+  assert.equal(report.minimumDurationFrames, 3)
+  assert.deepEqual(report.spans, [{ startFrame: 0, endFrame: 4, peak: 0 }])
+})
+
+test('rejects invalid quiet-span options and invalid samples in the analyzed range', () => {
+  const audio = [Float32Array.of(0, NaN)]
+  const range = { startFrame: 0, endFrame: 2 }
+  assert.throws(() => findQuietSpans(audio, 48000, range, -0.1, 1), /Maximum amplitude/)
+  assert.throws(() => findQuietSpans(audio, 48000, range, 0.1, 0), /Minimum duration/)
+  assert.throws(() => findQuietSpans(audio, 48000, range, 0.1, Number.MAX_VALUE), /supported range/)
+  assert.throws(() => findQuietSpans(audio, 48000, range, 0.1, 1), /invalid normalized PCM/)
 })
 
 test('rejects invalid input and malformed ranges', () => {
