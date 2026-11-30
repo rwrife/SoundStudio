@@ -7,10 +7,10 @@ test('measures silence and DC offset without modifying samples', () => {
   const offset = Float32Array.of(0.25, 0.25, 0.25)
   const report = measureAudio([silence, offset], 48000, { startFrame: 0, endFrame: 3 })
   assert.deepEqual(report, {
-    algorithm: 'normalized-pcm-v1', sampleRate: 48000, range: { startFrame: 0, endFrame: 3 },
+    algorithm: 'normalized-pcm-v2', sampleRate: 48000, range: { startFrame: 0, endFrame: 3 },
     channels: [
-      { samplePeak: 0, rms: 0, dcOffset: 0, fullScaleSamples: 0, boundaryStep: 0 },
-      { samplePeak: 0.25, rms: 0.25, dcOffset: 0.25, fullScaleSamples: 0, boundaryStep: 0 }
+      { samplePeak: 0, rms: 0, dcOffset: 0, fullScaleSamples: 0, boundaryStep: 0, maximumAdjacentStep: 0, maximumAdjacentStepFrame: 1 },
+      { samplePeak: 0.25, rms: 0.25, dcOffset: 0.25, fullScaleSamples: 0, boundaryStep: 0, maximumAdjacentStep: 0, maximumAdjacentStepFrame: 1 }
     ]
   })
   assert.deepEqual([...offset], [0.25, 0.25, 0.25])
@@ -27,6 +27,19 @@ test('measures each channel and selected loop range independently', () => {
   assert.equal(report.channels[1].boundaryStep, 0.5)
   assert.ok(Math.abs(report.channels[1].dcOffset + 1 / 12) < 1e-12)
   assert.ok(Math.abs(report.channels[1].rms - Math.sqrt((0.25 ** 2 + 0.5 ** 2) / 3)) < 1e-12)
+  assert.equal(report.channels[0].maximumAdjacentStep, 1)
+  assert.equal(report.channels[0].maximumAdjacentStepFrame, 2)
+})
+
+test('reports internal transitions separately from the loop boundary step', () => {
+  const report = measureAudio([Float32Array.of(0, -0.75, 0.75, 0)], 48000, { startFrame: 0, endFrame: 4 })
+  assert.equal(report.channels[0].boundaryStep, 0)
+  assert.equal(report.channels[0].maximumAdjacentStep, 1.5)
+  assert.equal(report.channels[0].maximumAdjacentStepFrame, 2)
+
+  const singleFrame = measureAudio([Float32Array.of(0.25)], 48000, { startFrame: 0, endFrame: 1 })
+  assert.equal(singleFrame.channels[0].maximumAdjacentStep, 0)
+  assert.equal(singleFrame.channels[0].maximumAdjacentStepFrame, null)
 })
 
 test('counts full-scale samples without classifying clipping or loop quality', () => {
@@ -34,6 +47,8 @@ test('counts full-scale samples without classifying clipping or loop quality', (
   assert.equal(report.channels[0].samplePeak, 1)
   assert.equal(report.channels[0].fullScaleSamples, 3)
   assert.equal(report.channels[0].boundaryStep, 0)
+  assert.equal(report.channels[0].maximumAdjacentStep, 2)
+  assert.equal(report.channels[0].maximumAdjacentStepFrame, 1)
 })
 
 test('finds only contiguous spans below an explicit threshold on every channel', () => {

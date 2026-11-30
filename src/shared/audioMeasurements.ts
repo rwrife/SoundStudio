@@ -14,10 +14,14 @@ export interface ChannelMeasurements {
   fullScaleSamples: number
   /** First sample minus last sample; this alone does not establish loop quality. */
   boundaryStep: number
+  /** Largest absolute difference between adjacent samples inside the range. */
+  maximumAdjacentStep: number
+  /** Frame of the later sample in the largest adjacent step, or null for a one-frame range. */
+  maximumAdjacentStepFrame: number | null
 }
 
 export interface AudioMeasurements {
-  algorithm: 'normalized-pcm-v1'
+  algorithm: 'normalized-pcm-v2'
   sampleRate: number
   range: AudioMeasurementRange
   channels: ChannelMeasurements[]
@@ -112,12 +116,21 @@ export function measureAudio(
     let squares = 0
     let samplePeak = 0
     let fullScaleSamples = 0
+    let maximumAdjacentStep = 0
+    let maximumAdjacentStepFrame: number | null = null
     for (let frame = startFrame; frame < endFrame; frame += 1) {
       const sample = channel[frame]
       if (!Number.isFinite(sample) || sample < -1 || sample > 1) throw new Error('Audio contains an invalid normalized PCM sample.')
       const magnitude = Math.abs(sample)
       samplePeak = Math.max(samplePeak, magnitude)
       if (magnitude === 1) fullScaleSamples += 1
+      if (frame > startFrame) {
+        const adjacentStep = Math.abs(sample - channel[frame - 1])
+        if (maximumAdjacentStepFrame === null || adjacentStep > maximumAdjacentStep) {
+          maximumAdjacentStep = adjacentStep
+          maximumAdjacentStepFrame = frame
+        }
+      }
       sum += sample
       squares += sample * sample
     }
@@ -126,9 +139,11 @@ export function measureAudio(
       rms: Math.sqrt(squares / length),
       dcOffset: sum / length,
       fullScaleSamples,
-      boundaryStep: channel[startFrame] - channel[endFrame - 1]
+      boundaryStep: channel[startFrame] - channel[endFrame - 1],
+      maximumAdjacentStep,
+      maximumAdjacentStepFrame
     }
   })
 
-  return { algorithm: 'normalized-pcm-v1', sampleRate, range: { startFrame, endFrame }, channels: results }
+  return { algorithm: 'normalized-pcm-v2', sampleRate, range: { startFrame, endFrame }, channels: results }
 }
