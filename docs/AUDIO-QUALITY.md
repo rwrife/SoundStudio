@@ -1,8 +1,18 @@
 # Audio diagnostics foundation
 
-This document describes the internal, read-only PCM measurement functions in
-`src/shared/audioMeasurements.ts`. They are not yet connected to an audio
-decoder or a user-visible report.
+This document describes the internal, read-only WAV decoder and PCM measurement
+functions in `src/shared/audioDecoder.ts` and `src/shared/audioMeasurements.ts`.
+They are not yet connected to an import workflow or a user-visible report.
+
+## WAV decoding
+
+`decodeWav` accepts RIFF/WAVE files with interleaved integer PCM at 8, 16, 24,
+or 32 bits per sample, or IEEE float at 32 or 64 bits per sample. It returns
+one normalized `Float32Array` per channel and rejects malformed chunks,
+unsupported encodings, incomplete frames, non-finite float samples, and samples
+outside `[-1, 1]`. It reads the supplied bytes only; it does not edit or write
+audio. Decoded channel buffers are limited to 512 MiB total. Other containers
+and WAVE_FORMAT_EXTENSIBLE are not supported by this decoder.
 
 ## Input and ranges
 
