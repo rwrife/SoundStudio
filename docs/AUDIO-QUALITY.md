@@ -1,8 +1,8 @@
 # Audio diagnostics foundation
 
-This document describes the internal, read-only WAV decoder and PCM measurement
+This document describes the read-only WAV decoder and PCM measurement
 functions in `src/shared/audioDecoder.ts` and `src/shared/audioMeasurements.ts`.
-They are not yet connected to an import workflow or a user-visible report.
+The generated-take preview can run these measurements on demand for WAV takes.
 
 ## WAV decoding
 
@@ -23,7 +23,9 @@ must be a positive integer. An analyzed range is expressed in frames as
 frame's time in seconds is its frame index divided by the sample rate.
 
 The functions inspect only the requested range and never modify the source.
-They reject invalid samples encountered in that range.
+They reject invalid samples encountered in that range. The in-app report
+currently analyzes the full decoded WAV take and displays direct measurements;
+it does not assign pass/fail results or use heuristic warnings.
 
 ## Per-channel measurements: `normalized-pcm-v2`
 
@@ -65,9 +67,10 @@ options, not a judgment that silence, pauses, or quiet ambience are defects.
 
 ## Not implemented
 
-These functions do not decode audio, show an in-app report, seek to findings,
-audition a loop seam, save reports, associate them with source hashes, or include
-reports in exports. They do not measure true peak or integrated loudness and do
-not determine artistic or perceptual quality. A future report must identify its
-algorithm version, units, analyzed range, and options, and distinguish direct
-measurements from any separately defined heuristic warnings.
+The in-app report is available only for generated WAV takes; FLAC,
+WAVE_FORMAT_EXTENSIBLE, and non-WAV audio are not decoded by this path. Reports
+are transient and are not saved or included in exports. The UI does not yet
+seek to findings or audition a loop seam. The functions do not measure true
+peak or integrated loudness and do not determine artistic or perceptual quality.
+Future work can add hash-associated report persistence, export selection,
+loop-range controls, and seeking/audition without changing the source audio.

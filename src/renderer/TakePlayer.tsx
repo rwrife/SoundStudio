@@ -1,6 +1,8 @@
 import { useEffect, useRef, useState } from 'react'
-import { AlertTriangle, AudioLines, Pause, Play, SkipBack } from 'lucide-react'
+import { Activity, AlertTriangle, AudioLines, Pause, Play, SkipBack } from 'lucide-react'
 import { describeAudio, formatTime, type AudioInfo } from '../shared/audio'
+import { decodeWav } from '../shared/audioDecoder'
+import { measureAudio, type AudioMeasurements } from '../shared/audioMeasurements'
 import { takeDisplayTitle, type TakeRecord } from '../shared/generation'
 
 const barCount = 120
@@ -15,6 +17,9 @@ export function TakePlayer({ take }: { take: TakeRecord }) {
   const [playing, setPlaying] = useState(false)
   const [time, setTime] = useState(0)
   const [duration, setDuration] = useState<number | null>(take.audio.durationSeconds)
+  const [measurements, setMeasurements] = useState<AudioMeasurements | null>(null)
+  const [checking, setChecking] = useState(false)
+  const [checkError, setCheckError] = useState('')
 
   useEffect(() => {
     let cancelled = false
@@ -64,6 +69,23 @@ export function TakePlayer({ take }: { take: TakeRecord }) {
     } else audio.pause()
   }
 
+  async function runAudioChecks() {
+    setChecking(true)
+    setCheckError('')
+    setMeasurements(null)
+    try {
+      const result = await window.soundStudio?.readTakeAudio(take.id)
+      if (!result) throw new Error('Audio checks are available in the desktop app.')
+      if (!result.ok) throw new Error(result.error)
+      const decoded = decodeWav(result.value.bytes)
+      setMeasurements(measureAudio(decoded.channels, decoded.sampleRate, { startFrame: 0, endFrame: decoded.channels[0].length }))
+    } catch (error) {
+      setCheckError(error instanceof Error ? error.message : String(error))
+    } finally {
+      setChecking(false)
+    }
+  }
+
   function restart() {
     if (audioRef.current) audioRef.current.currentTime = 0
     setTime(0)
@@ -79,6 +101,26 @@ export function TakePlayer({ take }: { take: TakeRecord }) {
       <p className="eyebrow">SELECTED TAKE</p>
       <h3 className="take-title">{takeDisplayTitle(take)}</h3>
       <p className="take-meta">{take.model.workflowName ?? take.model.label} / seed {take.request.seed} / {new Date(take.createdAt).toLocaleString()}</p>
+      <div className="audio-check-actions">
+        <button className="text-button" disabled={checking || take.audio.format !== 'wav'} onClick={() => void runAudioChecks()}>
+          <Activity size={14} /> {checking ? 'Checking audio...' : 'Run audio checks'}
+        </button>
+        {take.audio.format !== 'wav' && <span className="field-hint">Read-only checks currently support WAV takes only.</span>}
+      </div>
+      {checkError && <p className="warning-text" role="alert"><AlertTriangle size={14} /> Audio checks could not run: {checkError}</p>}
+      {measurements && <section className="audio-check-report" aria-label="Audio checks report">
+        <h4>Measured audio / {measurements.algorithm}</h4>
+        <p className="field-hint">Full file: frames 0 to {measurements.range.endFrame} (end exclusive), {measurements.sampleRate.toLocaleString()} Hz. Measurements only; no quality verdict or audio changes.</p>
+        <div className="audio-check-table-wrap"><table className="audio-check-table">
+          <thead><tr><th>Channel</th><th>Sample peak<br />(linear)</th><th>RMS<br />(linear)</th><th>DC offset<br />(linear)</th><th>Full-scale<br />(samples)</th><th>Boundary step<br />(signed linear)</th><th>Max internal step<br />(linear)</th><th>Max step frame</th></tr></thead>
+          <tbody>{measurements.channels.map((channel, index) => <tr key={index}>
+            <th scope="row">{index + 1}</th><td>{channel.samplePeak.toPrecision(5)}</td><td>{channel.rms.toPrecision(5)}</td>
+            <td>{channel.dcOffset.toPrecision(5)}</td><td>{channel.fullScaleSamples}</td>
+            <td>{channel.boundaryStep.toPrecision(5)}</td><td>{channel.maximumAdjacentStep.toPrecision(5)}</td><td>{channel.maximumAdjacentStepFrame ?? 'N/A'}</td>
+          </tr>)}</tbody>
+        </table></div>
+        <p className="field-hint">Sample peak is not true peak; RMS is not LUFS. Full-scale samples do not prove clipping, and boundary or internal steps do not prove loop quality.</p>
+      </section>}
       {loaded?.peaks ? <div className="waveform" role="img" aria-label={`Waveform of ${takeDisplayTitle(take)}`}>
         {loaded.peaks.map((peak, index) => <span key={index} className={index / barCount < progress ? 'played' : ''} style={{ height: `${Math.max(2, peak * 100)}%` }} />)}
       </div> : <div className="waveform waveform-empty">{error || loaded?.decodeError || 'Loading audio...'}</div>}
