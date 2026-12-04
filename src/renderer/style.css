@@ -123,6 +123,15 @@ select { padding-right: 6px; }
 .canvas-toolbar { display: flex; justify-content: space-between; padding: 16px 18px; color: var(--text-subtle); font-size: 8px; letter-spacing: 1.5px; gap: 12px; }
 .canvas-toolbar span:first-child { display: flex; align-items: center; gap: 7px; }
 .canvas-toolbar span:last-child { opacity: .8; font-size: 7px; }
+.audio-check-actions { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; margin: 10px 0; }
+.audio-check-report { margin-top: 16px; padding: 14px; border: 1px solid var(--border-subtle); border-radius: 8px; background: var(--surface-panel); }
+.audio-check-report h4 { margin: 0 0 6px; color: var(--text-primary); font-size: 12px; }
+.audio-check-table-wrap { overflow-x: auto; margin: 10px 0; }
+.audio-check-table { border-collapse: collapse; min-width: 700px; width: 100%; font-size: 10px; text-align: right; }
+.audio-check-table th, .audio-check-table td { border-bottom: 1px solid var(--border-subtle); padding: 7px 8px; white-space: nowrap; }
+.audio-check-table thead th { color: var(--text-subtle); font-weight: 500; }
+.audio-check-table tbody th { color: var(--text); text-align: left; }
+.audio-check-table td { font-variant-numeric: tabular-nums; }
 .canvas-empty { flex: 1; display: flex; flex-direction: column; align-items: center; justify-content: center; padding: 15px 20px 30px; text-align: center; background-image: radial-gradient(#8db8e50b .7px, transparent .7px); background-size: 18px 18px; }
 .sound-illustration { width: 176px; height: 140px; position: relative; display: grid; place-items: center; margin: 0 0 15px; }
 .wave-mark { width: 86px; height: 86px; display: grid; place-items: center; color: var(--accent-primary); border: 1px solid #3b5878; border-radius: 25px; background: #1b2c40; transform: rotate(-8deg); box-shadow: 0 0 70px #568bc010; }

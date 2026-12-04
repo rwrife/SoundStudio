@@ -1,0 +1,76 @@
+# Audio diagnostics foundation
+
+This document describes the read-only WAV decoder and PCM measurement
+functions in `src/shared/audioDecoder.ts` and `src/shared/audioMeasurements.ts`.
+The generated-take preview can run these measurements on demand for WAV takes.
+
+## WAV decoding
+
+`decodeWav` accepts RIFF/WAVE files with interleaved integer PCM at 8, 16, 24,
+or 32 bits per sample, or IEEE float at 32 or 64 bits per sample. It returns
+one normalized `Float32Array` per channel and rejects malformed chunks,
+unsupported encodings, incomplete frames, non-finite float samples, and samples
+outside `[-1, 1]`. It reads the supplied bytes only; it does not edit or write
+audio. Decoded channel buffers are limited to 512 MiB total. Other containers
+and WAVE_FORMAT_EXTENSIBLE are not supported by this decoder.
+
+## Input and ranges
+
+Both algorithms accept decoded, normalized `Float32Array` PCM with one to eight
+equal-length channels. Samples must be finite and in `[-1, 1]`; the sample rate
+must be a positive integer. An analyzed range is expressed in frames as
+`[startFrame, endFrame)`: the start is included and the end is excluded. A
+frame's time in seconds is its frame index divided by the sample rate.
+
+The functions inspect only the requested range and never modify the source.
+They reject invalid samples encountered in that range. The in-app report
+currently analyzes the full decoded WAV take and displays direct measurements;
+it does not assign pass/fail results or use heuristic warnings.
+
+## Per-channel measurements: `normalized-pcm-v2`
+
+`measureAudio` returns one result per input channel:
+
+| Field | Definition | Units |
+|---|---|---|
+| `samplePeak` | Largest absolute sample value in the range. | Normalized linear amplitude |
+| `rms` | Square root of the mean squared samples in the range. | Normalized linear amplitude |
+| `dcOffset` | Mean signed sample value in the range. | Normalized linear amplitude |
+| `fullScaleSamples` | Number of samples exactly equal to `-1` or `+1`. | Samples |
+| `boundaryStep` | First sample minus last sample in the range. | Signed normalized linear amplitude |
+| `maximumAdjacentStep` | Largest absolute difference between neighboring samples within the range. | Normalized linear amplitude |
+| `maximumAdjacentStepFrame` | Frame index of the later sample in that largest internal step; `null` for a one-frame range. | Frames |
+
+`boundaryStep` compares the two endpoint samples; it is not a perceptual loop
+seam score. `maximumAdjacentStep` describes the largest internal sample change
+and is reported separately so a zero endpoint difference cannot hide a larger
+internal transition. Neither measurement establishes that a loop will sound
+seamless or defective.
+
+`samplePeak` is not true peak, and `rms` is not integrated loudness (LUFS).
+Exact full-scale samples are counted as observations, not classified as
+clipping. The algorithms do not set quality thresholds or produce warning
+scores.
+
+## Thresholded quiet spans: `all-channels-quiet-v1`
+
+`findQuietSpans` returns contiguous spans only while every channel's absolute
+sample value is at or below the caller-provided `maximumAmplitude`. A span must
+contain at least the caller-provided `minimumDurationMs`; that duration is
+rounded up to a whole number of frames. Span boundaries are half-open frame
+ranges, and each result's `peak` is the highest absolute sample across all
+channels in the span.
+
+The threshold and duration are part of the result, along with the analyzed
+range and sample rate. Quiet spans are measurements under those explicit
+options, not a judgment that silence, pauses, or quiet ambience are defects.
+
+## Not implemented
+
+The in-app report is available only for generated WAV takes; FLAC,
+WAVE_FORMAT_EXTENSIBLE, and non-WAV audio are not decoded by this path. Reports
+are transient and are not saved or included in exports. The UI does not yet
+seek to findings or audition a loop seam. The functions do not measure true
+peak or integrated loudness and do not determine artistic or perceptual quality.
+Future work can add hash-associated report persistence, export selection,
+loop-range controls, and seeking/audition without changing the source audio.
