@@ -406,6 +406,29 @@ try {
   await page.getByRole('img', { name: 'Waveform of Forest ambience' }).waitFor()
   assert.match(await page.locator('.canvas-toolbar').innerText(), /WAV \/ 44\.1 KHZ \/ MONO/)
   await expectTakes(page, 1)
+  const firstTake = await page.evaluate(async () => {
+    const list = await window.soundStudio.listTakes()
+    if (!list.ok) throw new Error(list.error)
+    const id = list.value.takes[0].id
+    const audio = await window.soundStudio.readTakeAudio(id)
+    if (!audio.ok) throw new Error(audio.error)
+    return { id, bytes: Array.from(audio.value.bytes) }
+  })
+  await page.getByRole('button', { name: 'Run audio checks' }).click()
+  const report = page.getByRole('region', { name: 'Audio checks report' })
+  await report.waitFor()
+  assert.match(await report.innerText(), /normalized-pcm-v2/)
+  assert.match(await report.innerText(), /frames 0 to 44100 \(end exclusive\), 44,100 Hz/)
+  const cells = await report.locator('tbody tr').first().locator('th, td').allTextContents()
+  assert.deepEqual(cells.slice(0, 3), ['1', '0.39999', '0.27415'])
+  assert.equal(cells[4], '0', 'The test tone has no full-scale samples')
+  assert.match(await report.innerText(), /Sample peak is not true peak; RMS is not LUFS/)
+  const checkedAudio = await page.evaluate(async id => {
+    const result = await window.soundStudio.readTakeAudio(id)
+    if (!result.ok) throw new Error(result.error)
+    return Array.from(result.value.bytes)
+  }, firstTake.id)
+  assert.deepEqual(checkedAudio, firstTake.bytes, 'Running audio checks leaves the saved take unchanged')
   await page.getByRole('button', { name: 'Play take', exact: true }).click()
   await page.getByRole('button', { name: 'Pause take', exact: true }).waitFor()
   await page.getByRole('button', { name: 'Pause take', exact: true }).click()
@@ -471,6 +494,8 @@ try {
   const aceGraph = Object.values(lastPrompt().prompt)
   assert.equal(aceGraph.find(node => node.class_type === 'TextEncodeAceStepAudio1.5').inputs.bpm, 85)
   assert.equal(aceGraph.find(node => node.class_type === 'CheckpointLoaderSimple').inputs.ckpt_name, 'ace_step_1.5_turbo_aio.safetensors')
+  await page.getByRole('button', { name: 'Run audio checks' }).click()
+  await report.waitFor()
 
   models = await openModels(page)
   await models.getByRole('radio', { name: /^Custom ComfyUI workflow/ }).check()
@@ -501,6 +526,14 @@ try {
   assert.equal(typeof custom['1'].inputs.seed, 'number')
   assert.match(custom['1'].inputs.prompt, /lo-fi/)
   await expectTakes(page, 2)
+  const musicTakes = page.locator('.takes-section:visible .take-row')
+  await musicTakes.filter({ hasText: 'ACE-Step 1.5 Turbo' }).click()
+  await page.getByRole('button', { name: 'Run audio checks' }).click()
+  await report.waitFor()
+  await musicTakes.filter({ hasText: 'musicgen-small' }).click()
+  assert.equal(await report.count(), 0, 'A report from a different selected take is not displayed')
+  await page.getByRole('button', { name: 'Run audio checks' }).click()
+  await report.waitFor()
 
   // Export copies the validated audio and writes provenance beside it.
   const exportPath = join(exportDir, 'after-hours.wav')
