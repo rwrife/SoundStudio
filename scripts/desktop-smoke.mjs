@@ -423,6 +423,10 @@ try {
   assert.deepEqual(cells.slice(0, 3), ['1', '0.39999', '0.27415'])
   assert.equal(cells[4], '0', 'The test tone has no full-scale samples')
   assert.match(await report.innerText(), /Sample peak is not true peak; RMS is not LUFS/)
+  assert.notEqual(cells[7], 'N/A', 'The test tone contains an internal sample step to navigate to')
+  await report.getByRole('button', { name: 'Seek to channel 1 maximum internal step' }).click()
+  const seekTime = await page.locator('audio').evaluate(audio => audio.currentTime)
+  assert.ok(Math.abs(seekTime - Number(cells[7]) / 44100) < 0.01, 'Seeking uses the reported frame and sample rate')
   const checkedAudio = await page.evaluate(async id => {
     const result = await window.soundStudio.readTakeAudio(id)
     if (!result.ok) throw new Error(result.error)

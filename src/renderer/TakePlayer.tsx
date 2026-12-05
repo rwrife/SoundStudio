@@ -91,6 +91,14 @@ export function TakePlayer({ take }: { take: TakeRecord }) {
     setTime(0)
   }
 
+  function seekToMeasurementFrame(frame: number) {
+    const audio = audioRef.current
+    if (!audio || !measurements) return
+    const next = frame / measurements.sampleRate
+    audio.currentTime = next
+    setTime(next)
+  }
+
   const total = duration ?? 0
   const progress = total > 0 ? Math.min(1, time / total) : 0
 
@@ -112,13 +120,20 @@ export function TakePlayer({ take }: { take: TakeRecord }) {
         <h4>Measured audio / {measurements.algorithm}</h4>
         <p className="field-hint">Full file: frames 0 to {measurements.range.endFrame} (end exclusive), {measurements.sampleRate.toLocaleString()} Hz. Measurements only; no quality verdict or audio changes.</p>
         <div className="audio-check-table-wrap"><table className="audio-check-table">
-          <thead><tr><th>Channel</th><th>Sample peak<br />(linear)</th><th>RMS<br />(linear)</th><th>DC offset<br />(linear)</th><th>Full-scale<br />(samples)</th><th>Boundary step<br />(signed linear)</th><th>Max internal step<br />(linear)</th><th>Max step frame</th></tr></thead>
-          <tbody>{measurements.channels.map((channel, index) => <tr key={index}>
-            <th scope="row">{index + 1}</th><td>{channel.samplePeak.toPrecision(5)}</td><td>{channel.rms.toPrecision(5)}</td>
-            <td>{channel.dcOffset.toPrecision(5)}</td><td>{channel.fullScaleSamples}</td>
-            <td>{channel.boundaryStep.toPrecision(5)}</td><td>{channel.maximumAdjacentStep.toPrecision(5)}</td><td>{channel.maximumAdjacentStepFrame ?? 'N/A'}</td>
-          </tr>)}</tbody>
+          <thead><tr><th>Channel</th><th>Sample peak<br />(linear)</th><th>RMS<br />(linear)</th><th>DC offset<br />(linear)</th><th>Full-scale<br />(samples)</th><th>Boundary step<br />(signed linear)</th><th>Max internal step<br />(linear)</th><th>Max step frame</th><th>Playback</th></tr></thead>
+          <tbody>{measurements.channels.map((channel, index) => {
+            const maxStepFrame = channel.maximumAdjacentStepFrame
+            return <tr key={index}>
+              <th scope="row">{index + 1}</th><td>{channel.samplePeak.toPrecision(5)}</td><td>{channel.rms.toPrecision(5)}</td>
+              <td>{channel.dcOffset.toPrecision(5)}</td><td>{channel.fullScaleSamples}</td>
+              <td>{channel.boundaryStep.toPrecision(5)}</td><td>{channel.maximumAdjacentStep.toPrecision(5)}</td>
+              <td>{maxStepFrame ?? 'N/A'}</td><td>{maxStepFrame !== null &&
+                <button className="text-button" aria-label={`Seek to channel ${index + 1} maximum internal step`}
+                  onClick={() => seekToMeasurementFrame(maxStepFrame)}>Seek</button>}</td>
+            </tr>
+          })}</tbody>
         </table></div>
+        <p className="field-hint">Use a channel's Seek control to move playback to its largest internal sample step, then play to hear it in context. This is diagnostic evidence, not a quality verdict.</p>
         <p className="field-hint">Sample peak is not true peak; RMS is not LUFS. Full-scale samples do not prove clipping, and boundary or internal steps do not prove loop quality.</p>
       </section>}
       {loaded?.peaks ? <div className="waveform" role="img" aria-label={`Waveform of ${takeDisplayTitle(take)}`}>

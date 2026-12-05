@@ -26,6 +26,8 @@ The functions inspect only the requested range and never modify the source.
 They reject invalid samples encountered in that range. The in-app report
 currently analyzes the full decoded WAV take and displays direct measurements;
 it does not assign pass/fail results or use heuristic warnings.
+For each channel, the report can move playback to the largest internal sample
+step so it can be heard in context; playback remains under the user's control.
 
 ## Per-channel measurements: `normalized-pcm-v2`
 
@@ -70,7 +72,8 @@ options, not a judgment that silence, pauses, or quiet ambience are defects.
 The in-app report is available only for generated WAV takes; FLAC,
 WAVE_FORMAT_EXTENSIBLE, and non-WAV audio are not decoded by this path. Reports
 are transient and are not saved or included in exports. The UI does not yet
-seek to findings or audition a loop seam. The functions do not measure true
-peak or integrated loudness and do not determine artistic or perceptual quality.
-Future work can add hash-associated report persistence, export selection,
-loop-range controls, and seeking/audition without changing the source audio.
+seek to quiet spans or boundary steps, or audition a loop seam. The functions do
+not measure true peak or integrated loudness and do not determine artistic or
+perceptual quality. Future work can add hash-associated report persistence,
+export selection, loop-range controls, and seam audition without changing the
+source audio.
