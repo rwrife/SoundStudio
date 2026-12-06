@@ -128,12 +128,17 @@ export function TakePlayer({ take }: { take: TakeRecord }) {
               <td>{channel.dcOffset.toPrecision(5)}</td><td>{channel.fullScaleSamples}</td>
               <td>{channel.boundaryStep.toPrecision(5)}</td><td>{channel.maximumAdjacentStep.toPrecision(5)}</td>
               <td>{maxStepFrame ?? 'N/A'}</td><td>{maxStepFrame !== null &&
-                <button className="text-button" aria-label={`Seek to channel ${index + 1} maximum internal step`}
+                <button className="text-button" disabled={!loaded} aria-label={`Seek to channel ${index + 1} maximum internal step`}
                   onClick={() => seekToMeasurementFrame(maxStepFrame)}>Seek</button>}</td>
             </tr>
           })}</tbody>
         </table></div>
         <p className="field-hint">Use a channel's Seek control to move playback to its largest internal sample step, then play to hear it in context. This is diagnostic evidence, not a quality verdict.</p>
+        <div className="audio-check-actions">
+          <button className="text-button" disabled={!loaded} onClick={() => seekToMeasurementFrame(measurements.range.startFrame)}>Seek to boundary start</button>
+          <button className="text-button" disabled={!loaded} onClick={() => seekToMeasurementFrame(Math.max(measurements.range.startFrame, measurements.range.endFrame - 1 - Math.floor(measurements.sampleRate / 4)))}>Seek before boundary end</button>
+        </div>
+        <p className="field-hint">The end control seeks up to 0.25 seconds before the last measured sample. These controls do not start playback or change the take's loop setting.</p>
         <p className="field-hint">Sample peak is not true peak; RMS is not LUFS. Full-scale samples do not prove clipping, and boundary or internal steps do not prove loop quality.</p>
       </section>}
       {loaded?.peaks ? <div className="waveform" role="img" aria-label={`Waveform of ${takeDisplayTitle(take)}`}>

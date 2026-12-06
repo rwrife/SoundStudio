@@ -427,6 +427,12 @@ try {
   await report.getByRole('button', { name: 'Seek to channel 1 maximum internal step' }).click()
   const seekTime = await page.locator('audio').evaluate(audio => audio.currentTime)
   assert.ok(Math.abs(seekTime - Number(cells[7]) / 44100) < 0.01, 'Seeking uses the reported frame and sample rate')
+  await report.getByRole('button', { name: 'Seek before boundary end' }).click()
+  const boundaryEndTime = await page.locator('audio').evaluate(audio => audio.currentTime)
+  assert.ok(Math.abs(boundaryEndTime - (44100 - 1 - Math.floor(44100 / 4)) / 44100) < 0.001, 'Boundary end seek includes a quarter-second lead-in')
+  await report.getByRole('button', { name: 'Seek to boundary start' }).click()
+  assert.equal(await page.locator('audio').evaluate(audio => audio.currentTime), 0, 'Boundary start seek returns to the first measured frame')
+  assert.equal(await page.locator('audio').evaluate(audio => audio.paused), true, 'Navigating measurements does not start playback')
   const checkedAudio = await page.evaluate(async id => {
     const result = await window.soundStudio.readTakeAudio(id)
     if (!result.ok) throw new Error(result.error)
