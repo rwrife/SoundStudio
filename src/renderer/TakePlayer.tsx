@@ -2,10 +2,11 @@ import { useEffect, useRef, useState } from 'react'
 import { Activity, AlertTriangle, AudioLines, Pause, Play, SkipBack } from 'lucide-react'
 import { describeAudio, formatTime, type AudioInfo } from '../shared/audio'
 import { decodeWav } from '../shared/audioDecoder'
-import { measureAudio, type AudioMeasurements } from '../shared/audioMeasurements'
+import { findQuietSpans, measureAudio, type AudioMeasurements, type QuietSpanAnalysis } from '../shared/audioMeasurements'
 import { takeDisplayTitle, type TakeRecord } from '../shared/generation'
 
 const barCount = 120
+const quietSpansPerPage = 20
 
 type Loaded = { url: string; info: AudioInfo; peaks: number[] | null; silent: boolean; decodeError: string }
 
@@ -20,6 +21,10 @@ export function TakePlayer({ take }: { take: TakeRecord }) {
   const [measurements, setMeasurements] = useState<AudioMeasurements | null>(null)
   const [checking, setChecking] = useState(false)
   const [checkError, setCheckError] = useState('')
+  const [quietThreshold, setQuietThreshold] = useState('0.001')
+  const [quietDuration, setQuietDuration] = useState('100')
+  const [quietSpans, setQuietSpans] = useState<QuietSpanAnalysis | null>(null)
+  const [quietPage, setQuietPage] = useState(0)
 
   useEffect(() => {
     let cancelled = false
@@ -73,12 +78,19 @@ export function TakePlayer({ take }: { take: TakeRecord }) {
     setChecking(true)
     setCheckError('')
     setMeasurements(null)
+    setQuietSpans(null)
     try {
+      if (!quietThreshold.trim() || !quietDuration.trim()) throw new Error('Enter a quiet-span threshold and minimum duration.')
       const result = await window.soundStudio?.readTakeAudio(take.id)
       if (!result) throw new Error('Audio checks are available in the desktop app.')
       if (!result.ok) throw new Error(result.error)
       const decoded = decodeWav(result.value.bytes)
-      setMeasurements(measureAudio(decoded.channels, decoded.sampleRate, { startFrame: 0, endFrame: decoded.channels[0].length }))
+      const range = { startFrame: 0, endFrame: decoded.channels[0].length }
+      const measurements = measureAudio(decoded.channels, decoded.sampleRate, range)
+      const quietSpans = findQuietSpans(decoded.channels, decoded.sampleRate, range, Number(quietThreshold), Number(quietDuration))
+      setMeasurements(measurements)
+      setQuietSpans(quietSpans)
+      setQuietPage(0)
     } catch (error) {
       setCheckError(error instanceof Error ? error.message : String(error))
     } finally {
@@ -109,6 +121,14 @@ export function TakePlayer({ take }: { take: TakeRecord }) {
       <p className="eyebrow">SELECTED TAKE</p>
       <h3 className="take-title">{takeDisplayTitle(take)}</h3>
       <p className="take-meta">{take.model.workflowName ?? take.model.label} / seed {take.request.seed} / {new Date(take.createdAt).toLocaleString()}</p>
+      {take.audio.format === 'wav' && <div className="audio-check-options">
+        <label>Quiet-span maximum amplitude (linear, 0–1)
+          <input type="number" min="0" max="1" step="any" value={quietThreshold} onChange={event => setQuietThreshold(event.target.value)} />
+        </label>
+        <label>Quiet-span minimum duration (ms)
+          <input type="number" min="0" step="any" value={quietDuration} onChange={event => setQuietDuration(event.target.value)} />
+        </label>
+      </div>}
       <div className="audio-check-actions">
         <button className="text-button" disabled={checking || take.audio.format !== 'wav'} onClick={() => void runAudioChecks()}>
           <Activity size={14} /> {checking ? 'Checking audio...' : 'Run audio checks'}
@@ -139,6 +159,26 @@ export function TakePlayer({ take }: { take: TakeRecord }) {
           <button className="text-button" disabled={!loaded} onClick={() => seekToMeasurementFrame(Math.max(measurements.range.startFrame, measurements.range.endFrame - 1 - Math.floor(measurements.sampleRate / 4)))}>Seek before boundary end</button>
         </div>
         <p className="field-hint">The end control seeks up to 0.25 seconds before the last measured sample. These controls do not start playback or change the take's loop setting.</p>
+        {quietSpans && <section aria-label="Quiet spans">
+          <h4>Quiet spans / {quietSpans.algorithm}</h4>
+          <p className="field-hint">All channels at or below {quietSpans.maximumAmplitude} linear amplitude for at least {quietSpans.minimumDurationFrames} frames ({quietSpans.sampleRate.toLocaleString()} Hz). Quiet spans are not necessarily defects.</p>
+          {quietSpans.spans.length === 0 ? <p className="field-hint">No quiet spans matched these options.</p> : <>
+            <p className="field-hint">Showing {quietPage * quietSpansPerPage + 1}–{Math.min((quietPage + 1) * quietSpansPerPage, quietSpans.spans.length)} of {quietSpans.spans.length} spans. End frames are exclusive.</p>
+            <div className="audio-check-table-wrap"><table className="audio-check-table quiet-span-table">
+              <thead><tr><th>Span</th><th>Start frame</th><th>End frame</th><th>Peak (linear)</th><th>Playback</th></tr></thead>
+              <tbody>{quietSpans.spans.slice(quietPage * quietSpansPerPage, (quietPage + 1) * quietSpansPerPage).map((span, index) => {
+                const number = quietPage * quietSpansPerPage + index + 1
+                return <tr key={span.startFrame}><th scope="row">{number}</th><td>{span.startFrame}</td><td>{span.endFrame}</td><td>{span.peak.toPrecision(5)}</td><td>
+                  <button className="text-button" disabled={!loaded} aria-label={`Seek to quiet span ${number}`} onClick={() => seekToMeasurementFrame(span.startFrame)}>Seek</button>
+                </td></tr>
+              })}</tbody>
+            </table></div>
+            <div className="audio-check-actions">
+              <button className="text-button" disabled={quietPage === 0} onClick={() => setQuietPage(quietPage - 1)}>Previous spans</button>
+              <button className="text-button" disabled={(quietPage + 1) * quietSpansPerPage >= quietSpans.spans.length} onClick={() => setQuietPage(quietPage + 1)}>Next spans</button>
+            </div>
+          </>}
+        </section>}
         <p className="field-hint">Sample peak is not true peak; RMS is not LUFS. Full-scale samples do not prove clipping, and boundary or internal steps do not prove loop quality.</p>
       </section>}
       {loaded?.peaks ? <div className="waveform" role="img" aria-label={`Waveform of ${takeDisplayTitle(take)}`}>

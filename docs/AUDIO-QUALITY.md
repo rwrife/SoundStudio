@@ -68,13 +68,17 @@ channels in the span.
 The threshold and duration are part of the result, along with the analyzed
 range and sample rate. Quiet spans are measurements under those explicit
 options, not a judgment that silence, pauses, or quiet ambience are defects.
+The WAV report defaults to a maximum linear amplitude of 0.001 and a minimum
+duration of 100 ms; both options can be changed before running checks. It
+shows the effective duration rounded up to frames, paginates matching spans,
+and can seek to each span's first frame without starting playback.
 
 ## Not implemented
 
 The in-app report is available only for generated WAV takes; FLAC,
 WAVE_FORMAT_EXTENSIBLE, and non-WAV audio are not decoded by this path. Reports
 are transient and are not saved or included in exports. The UI does not yet
-seek to quiet spans or audition a loop seam. The functions do
+audition a loop seam. The functions do
 not measure true peak or integrated loudness and do not determine artistic or
 perceptual quality. Future work can add hash-associated report persistence,
 export selection, loop-range controls, and seam audition without changing the
