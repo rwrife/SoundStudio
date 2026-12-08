@@ -1,6 +1,23 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
-import { findQuietSpans, measureAudio } from '../src/shared/audioMeasurements'
+import { createLoopSeamPreview, findQuietSpans, measureAudio } from '../src/shared/audioMeasurements'
+
+test('builds a bounded, marked tail-to-head seam excerpt without modifying the source', () => {
+  const source = Float32Array.of(-1, -0.5, 0, 0.25, 0.5, 0.75, 1)
+  const preview = createLoopSeamPreview([source], 8, { startFrame: 1, endFrame: 6 })
+  assert.equal(preview.algorithm, 'loop-seam-excerpt-v1')
+  assert.equal(preview.tailStartFrame, 4)
+  assert.equal(preview.boundaryOffsetFrames, 2)
+  assert.equal(preview.headEndFrame, 3)
+  assert.deepEqual([...preview.channels[0]], [0.5, 0.75, -0.5, 0])
+  assert.deepEqual([...source], [-1, -0.5, 0, 0.25, 0.5, 0.75, 1])
+})
+
+test('clamps short-file seam excerpts to the analyzed range and rejects invalid excerpts', () => {
+  const preview = createLoopSeamPreview([Float32Array.of(0.25, -0.25)], 4, { startFrame: 0, endFrame: 2 })
+  assert.deepEqual([...preview.channels[0]], [-0.25, 0.25])
+  assert.throws(() => createLoopSeamPreview([Float32Array.of(0, 1.1)], 4, { startFrame: 0, endFrame: 2 }), /invalid normalized PCM/)
+})
 
 test('measures silence and DC offset without modifying samples', () => {
   const silence = Float32Array.of(0, 0, 0)

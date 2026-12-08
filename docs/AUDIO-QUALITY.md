@@ -29,7 +29,11 @@ it does not assign pass/fail results or use heuristic warnings.
 For each channel, the report can move playback to the largest internal sample
 step so it can be heard in context. Boundary controls also seek to the first
 measured frame or up to 0.25 seconds before the last measured frame. Playback
-remains under the user's control; these controls do not audition the seam.
+remains under the user's control. The report can also play a one-shot excerpt
+of up to 250 ms from the range's tail followed by up to 250 ms from its head.
+The visible frame ranges mark the boundary between those samples. This is an
+audition aid, not a loop-quality verdict; custom loop ranges are not yet
+supported, so the excerpt currently uses the full file.
 
 ## Per-channel measurements: `normalized-pcm-v2`
 
@@ -77,9 +81,9 @@ and can seek to each span's first frame without starting playback.
 
 The in-app report is available only for generated WAV takes; FLAC,
 WAVE_FORMAT_EXTENSIBLE, and non-WAV audio are not decoded by this path. Reports
-are transient and are not saved or included in exports. The UI does not yet
-audition a loop seam. The functions do
-not measure true peak or integrated loudness and do not determine artistic or
-perceptual quality. Future work can add hash-associated report persistence,
-export selection, loop-range controls, and seam audition without changing the
-source audio.
+are transient and are not saved or included in exports. The seam audition is a
+one-shot preview of the full-file boundary, not a user-selected loop range.
+The functions do not measure true peak or integrated loudness and do not
+determine artistic or perceptual quality. Future work can add hash-associated
+report persistence, export selection, and loop-range controls without changing
+the source audio.

@@ -43,6 +43,55 @@ export interface QuietSpanAnalysis {
   spans: QuietSpan[]
 }
 
+export interface LoopSeamPreview {
+  algorithm: 'loop-seam-excerpt-v1'
+  sampleRate: number
+  range: AudioMeasurementRange
+  tailStartFrame: number
+  boundaryOffsetFrames: number
+  headEndFrame: number
+  channels: Float32Array[]
+}
+
+/** Copies up to 250 ms from each side of a measured range's boundary, in playback order. */
+export function createLoopSeamPreview(
+  channels: readonly Float32Array[],
+  sampleRate: number,
+  range: AudioMeasurementRange
+): LoopSeamPreview {
+  if (!Number.isSafeInteger(sampleRate) || sampleRate <= 0) throw new Error('Sample rate must be a positive integer.')
+  if (channels.length < 1 || channels.length > 8) throw new Error('Audio must have between one and eight channels.')
+  const frames = channels[0].length
+  if (channels.some((channel) => channel.length !== frames)) throw new Error('Audio channels must have equal frame counts.')
+  const { startFrame, endFrame } = range
+  if (!Number.isSafeInteger(startFrame) || !Number.isSafeInteger(endFrame) || startFrame < 0 || endFrame > frames || startFrame >= endFrame) {
+    throw new Error('Measurement range must contain audio frames within the source.')
+  }
+
+  const framesPerSide = Math.min(Math.max(1, Math.floor(sampleRate / 4)), endFrame - startFrame)
+  const tailStartFrame = endFrame - framesPerSide
+  const headEndFrame = startFrame + framesPerSide
+  const previewChannels = channels.map((channel) => {
+    const preview = new Float32Array(framesPerSide * 2)
+    for (let frame = tailStartFrame; frame < endFrame; frame += 1) {
+      const sample = channel[frame]
+      if (!Number.isFinite(sample) || sample < -1 || sample > 1) throw new Error('Audio contains an invalid normalized PCM sample.')
+      preview[frame - tailStartFrame] = sample
+    }
+    for (let frame = startFrame; frame < headEndFrame; frame += 1) {
+      const sample = channel[frame]
+      if (!Number.isFinite(sample) || sample < -1 || sample > 1) throw new Error('Audio contains an invalid normalized PCM sample.')
+      preview[framesPerSide + frame - startFrame] = sample
+    }
+    return preview
+  })
+
+  return {
+    algorithm: 'loop-seam-excerpt-v1', sampleRate, range: { startFrame, endFrame },
+    tailStartFrame, boundaryOffsetFrames: framesPerSide, headEndFrame, channels: previewChannels
+  }
+}
+
 /** Finds contiguous ranges where every channel stays at or below an explicit amplitude threshold. */
 export function findQuietSpans(
   channels: readonly Float32Array[],

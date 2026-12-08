@@ -2,7 +2,7 @@ import { useEffect, useRef, useState } from 'react'
 import { Activity, AlertTriangle, AudioLines, Pause, Play, SkipBack } from 'lucide-react'
 import { describeAudio, formatTime, type AudioInfo } from '../shared/audio'
 import { decodeWav } from '../shared/audioDecoder'
-import { findQuietSpans, measureAudio, type AudioMeasurements, type QuietSpanAnalysis } from '../shared/audioMeasurements'
+import { createLoopSeamPreview, findQuietSpans, measureAudio, type AudioMeasurements, type LoopSeamPreview, type QuietSpanAnalysis } from '../shared/audioMeasurements'
 import { takeDisplayTitle, type TakeRecord } from '../shared/generation'
 
 const barCount = 120
@@ -25,11 +25,16 @@ export function TakePlayer({ take }: { take: TakeRecord }) {
   const [quietDuration, setQuietDuration] = useState('100')
   const [quietSpans, setQuietSpans] = useState<QuietSpanAnalysis | null>(null)
   const [quietPage, setQuietPage] = useState(0)
+  const [seamPreview, setSeamPreview] = useState<LoopSeamPreview | null>(null)
+  const [seamPlaying, setSeamPlaying] = useState(false)
+  const [seamError, setSeamError] = useState('')
+  const seamPlaybackRef = useRef<{ context: AudioContext; source: AudioBufferSourceNode } | null>(null)
 
   useEffect(() => {
     let cancelled = false
     let url = ''
     setLoaded(null); setError(''); setPlaying(false); setTime(0); setDuration(take.audio.durationSeconds)
+    setSeamPreview(null); setSeamPlaying(false); setSeamError('')
     void (async () => {
       const result = await window.soundStudio?.readTakeAudio(take.id)
       if (cancelled || !result) return
@@ -63,7 +68,18 @@ export function TakePlayer({ take }: { take: TakeRecord }) {
       if (cancelled) { URL.revokeObjectURL(url); return }
       setLoaded({ url, info, peaks, silent, decodeError })
     })()
-    return () => { cancelled = true; if (url) URL.revokeObjectURL(url) }
+    return () => {
+      cancelled = true
+      if (url) URL.revokeObjectURL(url)
+      const playback = seamPlaybackRef.current
+      if (playback) {
+        seamPlaybackRef.current = null
+        playback.source.onended = null
+        playback.source.stop()
+        playback.source.disconnect()
+        void playback.context.close()
+      }
+    }
   }, [take.id, take.audio.durationSeconds])
 
   async function toggle() {
@@ -79,6 +95,8 @@ export function TakePlayer({ take }: { take: TakeRecord }) {
     setCheckError('')
     setMeasurements(null)
     setQuietSpans(null)
+    setSeamPreview(null)
+    setSeamError('')
     try {
       if (!quietThreshold.trim() || !quietDuration.trim()) throw new Error('Enter a quiet-span threshold and minimum duration.')
       const result = await window.soundStudio?.readTakeAudio(take.id)
@@ -88,8 +106,10 @@ export function TakePlayer({ take }: { take: TakeRecord }) {
       const range = { startFrame: 0, endFrame: decoded.channels[0].length }
       const measurements = measureAudio(decoded.channels, decoded.sampleRate, range)
       const quietSpans = findQuietSpans(decoded.channels, decoded.sampleRate, range, Number(quietThreshold), Number(quietDuration))
+      const seamPreview = createLoopSeamPreview(decoded.channels, decoded.sampleRate, range)
       setMeasurements(measurements)
       setQuietSpans(quietSpans)
+      setSeamPreview(seamPreview)
       setQuietPage(0)
     } catch (error) {
       setCheckError(error instanceof Error ? error.message : String(error))
@@ -109,6 +129,54 @@ export function TakePlayer({ take }: { take: TakeRecord }) {
     const next = frame / measurements.sampleRate
     audio.currentTime = next
     setTime(next)
+  }
+
+  function stopSeamAudition() {
+    const playback = seamPlaybackRef.current
+    seamPlaybackRef.current = null
+    if (playback) {
+      playback.source.onended = null
+      playback.source.stop()
+      playback.source.disconnect()
+      void playback.context.close()
+    }
+    setSeamPlaying(false)
+  }
+
+  function auditionSeam() {
+    if (!seamPreview) return
+    stopSeamAudition()
+    setSeamError('')
+    audioRef.current?.pause()
+    let context: AudioContext | null = null
+    let source: AudioBufferSourceNode | null = null
+    try {
+      const audioContext = new AudioContext()
+      context = audioContext
+      const buffer = audioContext.createBuffer(seamPreview.channels.length, seamPreview.channels[0].length, seamPreview.sampleRate)
+      seamPreview.channels.forEach((channel, index) => buffer.getChannelData(index).set(channel))
+      const audioSource = audioContext.createBufferSource()
+      source = audioSource
+      audioSource.buffer = buffer
+      audioSource.connect(audioContext.destination)
+      const playback = { context: audioContext, source: audioSource }
+      audioSource.onended = () => {
+        if (seamPlaybackRef.current === playback) {
+          seamPlaybackRef.current = null
+          setSeamPlaying(false)
+        }
+        audioSource.disconnect()
+        void audioContext.close()
+      }
+      seamPlaybackRef.current = playback
+      audioSource.start()
+      setSeamPlaying(true)
+    } catch (error) {
+      seamPlaybackRef.current = null
+      source?.disconnect()
+      if (context) void context.close()
+      setSeamError(error instanceof Error ? error.message : String(error))
+    }
   }
 
   const total = duration ?? 0
@@ -159,6 +227,14 @@ export function TakePlayer({ take }: { take: TakeRecord }) {
           <button className="text-button" disabled={!loaded} onClick={() => seekToMeasurementFrame(Math.max(measurements.range.startFrame, measurements.range.endFrame - 1 - Math.floor(measurements.sampleRate / 4)))}>Seek before boundary end</button>
         </div>
         <p className="field-hint">The end control seeks up to 0.25 seconds before the last measured sample. These controls do not start playback or change the take's loop setting.</p>
+        {seamPreview && <section aria-label="Loop boundary audition">
+          <h4>Loop boundary audition / {seamPreview.algorithm}</h4>
+          <p className="field-hint">One-shot excerpt: tail frames {seamPreview.tailStartFrame}–{seamPreview.range.endFrame} (end exclusive) → file boundary → head frames {seamPreview.range.startFrame}–{seamPreview.headEndFrame}. Up to 250 ms on each side; this is evidence to audition, not a seamless-loop verdict.</p>
+          <button className="text-button" aria-pressed={seamPlaying} onClick={() => seamPlaying ? stopSeamAudition() : auditionSeam()}>
+            {seamPlaying ? 'Stop seam audition' : 'Audition file boundary'}
+          </button>
+          {seamError && <p className="warning-text" role="alert">Seam audition could not play: {seamError}</p>}
+        </section>}
         {quietSpans && <section aria-label="Quiet spans">
           <h4>Quiet spans / {quietSpans.algorithm}</h4>
           <p className="field-hint">All channels at or below {quietSpans.maximumAmplitude} linear amplitude for at least {quietSpans.minimumDurationFrames} frames ({quietSpans.sampleRate.toLocaleString()} Hz). Quiet spans are not necessarily defects.</p>
