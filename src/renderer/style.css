@@ -311,7 +311,7 @@ textarea.lyrics { min-height: 150px; font-family: Consolas, monospace; }
 .take-stage { flex: 1; display: flex; flex-direction: column; justify-content: safe center; overflow-y: auto; padding: 22px 26px; min-height: 0; gap: 8px; background-image: radial-gradient(#8db8e50b .7px, transparent .7px); background-size: 18px 18px; }
 .take-title { font-size: 21px; font-weight: 500; letter-spacing: -.5px; overflow-wrap: anywhere; }
 .take-meta { color: var(--text-subtle); font-size: 10px; }
-.waveform { height: clamp(90px, 40%, 220px); display: flex; align-items: center; gap: 2px; margin-top: 14px; }
+.waveform { height: clamp(90px, 40%, 220px); flex-shrink: 0; display: flex; align-items: center; gap: 2px; margin-top: 14px; }
 .waveform span { flex: 1; min-width: 1px; background: #4d6886; border-radius: 1px; }
 .waveform span.played { background: var(--accent-primary); }
 .waveform-empty { justify-content: center; color: var(--text-subtle); font-size: 11px; border: 1px dashed var(--border-subtle); border-radius: 6px; }

@@ -24,16 +24,19 @@ frame's time in seconds is its frame index divided by the sample rate.
 
 The functions inspect only the requested range and never modify the source.
 They reject invalid samples encountered in that range. The in-app report
-currently analyzes the full decoded WAV take and displays direct measurements;
-it does not assign pass/fail results or use heuristic warnings.
+analyzes the full decoded WAV take by default. Users may enter an explicit
+half-open frame range for a loop; the range is applied consistently to
+measurements, quiet spans, navigation, and the seam audition. A blank end frame
+uses the file end. The report displays the selected range and source frame count
+and does not assign pass/fail results or use heuristic warnings.
 For each channel, the report can move playback to the largest internal sample
 step so it can be heard in context. Boundary controls also seek to the first
 measured frame or up to 0.25 seconds before the last measured frame. Playback
 remains under the user's control. The report can also play a one-shot excerpt
 of up to 250 ms from the range's tail followed by up to 250 ms from its head.
 The visible frame ranges mark the boundary between those samples. This is an
-audition aid, not a loop-quality verdict; custom loop ranges are not yet
-supported, so the excerpt currently uses the full file.
+audition aid, not a loop-quality verdict; when a custom range is selected, the
+excerpt uses that range's boundary.
 
 ## Per-channel measurements: `normalized-pcm-v2`
 
@@ -81,9 +84,8 @@ and can seek to each span's first frame without starting playback.
 
 The in-app report is available only for generated WAV takes; FLAC,
 WAVE_FORMAT_EXTENSIBLE, and non-WAV audio are not decoded by this path. Reports
-are transient and are not saved or included in exports. The seam audition is a
-one-shot preview of the full-file boundary, not a user-selected loop range.
+are transient and are not saved or included in exports. The selected range is
+used for analysis only; it does not change the take's playback loop setting.
 The functions do not measure true peak or integrated loudness and do not
 determine artistic or perceptual quality. Future work can add hash-associated
-report persistence, export selection, and loop-range controls without changing
-the source audio.
+report persistence and export selection without changing the source audio.

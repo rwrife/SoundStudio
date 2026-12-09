@@ -25,6 +25,9 @@ export function TakePlayer({ take }: { take: TakeRecord }) {
   const [quietDuration, setQuietDuration] = useState('100')
   const [quietSpans, setQuietSpans] = useState<QuietSpanAnalysis | null>(null)
   const [quietPage, setQuietPage] = useState(0)
+  const [rangeStartFrame, setRangeStartFrame] = useState('0')
+  const [rangeEndFrame, setRangeEndFrame] = useState('')
+  const [sourceFrameCount, setSourceFrameCount] = useState<number | null>(null)
   const [seamPreview, setSeamPreview] = useState<LoopSeamPreview | null>(null)
   const [seamPlaying, setSeamPlaying] = useState(false)
   const [seamError, setSeamError] = useState('')
@@ -34,6 +37,8 @@ export function TakePlayer({ take }: { take: TakeRecord }) {
     let cancelled = false
     let url = ''
     setLoaded(null); setError(''); setPlaying(false); setTime(0); setDuration(take.audio.durationSeconds)
+    setRangeStartFrame('0'); setRangeEndFrame(''); setSourceFrameCount(null)
+    setMeasurements(null); setQuietSpans(null); setQuietPage(0); setCheckError(''); setChecking(false)
     setSeamPreview(null); setSeamPlaying(false); setSeamError('')
     void (async () => {
       const result = await window.soundStudio?.readTakeAudio(take.id)
@@ -103,10 +108,16 @@ export function TakePlayer({ take }: { take: TakeRecord }) {
       if (!result) throw new Error('Audio checks are available in the desktop app.')
       if (!result.ok) throw new Error(result.error)
       const decoded = decodeWav(result.value.bytes)
-      const range = { startFrame: 0, endFrame: decoded.channels[0].length }
+      const sourceFrames = decoded.channels[0].length
+      const startValue = rangeStartFrame.trim()
+      const endValue = rangeEndFrame.trim()
+      if (!startValue || !Number.isSafeInteger(Number(startValue))) throw new Error('Loop range start must be a whole frame number.')
+      if (endValue && !Number.isSafeInteger(Number(endValue))) throw new Error('Loop range end must be a whole frame number.')
+      const range = { startFrame: Number(startValue), endFrame: endValue ? Number(endValue) : sourceFrames }
       const measurements = measureAudio(decoded.channels, decoded.sampleRate, range)
       const quietSpans = findQuietSpans(decoded.channels, decoded.sampleRate, range, Number(quietThreshold), Number(quietDuration))
       const seamPreview = createLoopSeamPreview(decoded.channels, decoded.sampleRate, range)
+      setSourceFrameCount(sourceFrames)
       setMeasurements(measurements)
       setQuietSpans(quietSpans)
       setSeamPreview(seamPreview)
@@ -190,6 +201,12 @@ export function TakePlayer({ take }: { take: TakeRecord }) {
       <h3 className="take-title">{takeDisplayTitle(take)}</h3>
       <p className="take-meta">{take.model.workflowName ?? take.model.label} / seed {take.request.seed} / {new Date(take.createdAt).toLocaleString()}</p>
       {take.audio.format === 'wav' && <div className="audio-check-options">
+        <label>Loop range start frame (inclusive)
+          <input type="number" min="0" step="1" value={rangeStartFrame} onChange={event => setRangeStartFrame(event.target.value)} />
+        </label>
+        <label>Loop range end frame (exclusive; blank uses file end)
+          <input type="number" min="1" step="1" value={rangeEndFrame} onChange={event => setRangeEndFrame(event.target.value)} />
+        </label>
         <label>Quiet-span maximum amplitude (linear, 0–1)
           <input type="number" min="0" max="1" step="any" value={quietThreshold} onChange={event => setQuietThreshold(event.target.value)} />
         </label>
@@ -206,7 +223,7 @@ export function TakePlayer({ take }: { take: TakeRecord }) {
       {checkError && <p className="warning-text" role="alert"><AlertTriangle size={14} /> Audio checks could not run: {checkError}</p>}
       {measurements && <section className="audio-check-report" aria-label="Audio checks report">
         <h4>Measured audio / {measurements.algorithm}</h4>
-        <p className="field-hint">Full file: frames 0 to {measurements.range.endFrame} (end exclusive), {measurements.sampleRate.toLocaleString()} Hz. Measurements only; no quality verdict or audio changes.</p>
+        <p className="field-hint">Analyzed frames {measurements.range.startFrame} to {measurements.range.endFrame} (end exclusive) of {sourceFrameCount} file frames, {measurements.sampleRate.toLocaleString()} Hz. Measurements only; no quality verdict or audio changes.</p>
         <div className="audio-check-table-wrap"><table className="audio-check-table">
           <thead><tr><th>Channel</th><th>Sample peak<br />(linear)</th><th>RMS<br />(linear)</th><th>DC offset<br />(linear)</th><th>Full-scale<br />(samples)</th><th>Boundary step<br />(signed linear)</th><th>Max internal step<br />(linear)</th><th>Max step frame</th><th>Playback</th></tr></thead>
           <tbody>{measurements.channels.map((channel, index) => {
@@ -227,11 +244,11 @@ export function TakePlayer({ take }: { take: TakeRecord }) {
           <button className="text-button" disabled={!loaded} onClick={() => seekToMeasurementFrame(Math.max(measurements.range.startFrame, measurements.range.endFrame - 1 - Math.floor(measurements.sampleRate / 4)))}>Seek before boundary end</button>
         </div>
         <p className="field-hint">The end control seeks up to 0.25 seconds before the last measured sample. These controls do not start playback or change the take's loop setting.</p>
-        {seamPreview && <section aria-label="Loop boundary audition">
-          <h4>Loop boundary audition / {seamPreview.algorithm}</h4>
-          <p className="field-hint">One-shot excerpt: tail frames {seamPreview.tailStartFrame}–{seamPreview.range.endFrame} (end exclusive) → file boundary → head frames {seamPreview.range.startFrame}–{seamPreview.headEndFrame}. Up to 250 ms on each side; this is evidence to audition, not a seamless-loop verdict.</p>
+        {seamPreview && <section aria-label="Loop-range boundary audition">
+          <h4>Loop-range boundary audition / {seamPreview.algorithm}</h4>
+          <p className="field-hint">One-shot excerpt: tail frames {seamPreview.tailStartFrame}–{seamPreview.range.endFrame} (end exclusive) → loop-range boundary → head frames {seamPreview.range.startFrame}–{seamPreview.headEndFrame}. Up to 250 ms on each side; this is evidence to audition, not a seamless-loop verdict.</p>
           <button className="text-button" aria-pressed={seamPlaying} onClick={() => seamPlaying ? stopSeamAudition() : auditionSeam()}>
-            {seamPlaying ? 'Stop seam audition' : 'Audition file boundary'}
+            {seamPlaying ? 'Stop seam audition' : 'Audition loop-range boundary'}
           </button>
           {seamError && <p className="warning-text" role="alert">Seam audition could not play: {seamError}</p>}
         </section>}
