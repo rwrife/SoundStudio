@@ -1,10 +1,10 @@
 import { app, dialog, type BrowserWindow } from 'electron'
-import { randomUUID } from 'node:crypto'
+import { createHash, randomUUID } from 'node:crypto'
 import { copyFile, mkdir, readdir, readFile, rename, rm, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import { audioMimeTypes, inspectAudio } from '../shared/audio'
 import type { TakeAudio, TakeList } from '../shared/bridge'
-import { parseTakeRecord, takeDisplayTitle, takeIdPattern, type TakeRecord } from '../shared/generation'
+import { parseTakeAudioChecksDraft, parseTakeRecord, takeDisplayTitle, takeIdPattern, type TakeRecord } from '../shared/generation'
 
 /** Completed takes: validated audio plus a JSON provenance record, stored under the app's user data folder. */
 export class TakeStore {
@@ -59,8 +59,32 @@ export class TakeStore {
     return { bytes, mimeType: audioMimeTypes[info.format], info }
   }
 
+  private hashAudio(bytes: Uint8Array) {
+    return createHash('sha256').update(bytes).digest('hex')
+  }
+
+  async saveAudioChecks(id: string, value: unknown): Promise<TakeRecord> {
+    const record = await this.get(id)
+    if (record.audio.format !== 'wav') throw new Error('Audio checks can be saved only for WAV takes.')
+    const report = parseTakeAudioChecksDraft(value)
+    const bytes = new Uint8Array(await readFile(join(this.folder, record.audio.fileName)))
+    const next: TakeRecord = {
+      ...record,
+      audioChecks: {
+        version: 1,
+        savedAt: new Date().toISOString(),
+        sourceSha256: this.hashAudio(bytes),
+        ...report
+      }
+    }
+    const temp = join(this.folder, `${id}.json.tmp`)
+    await writeFile(temp, JSON.stringify(next, null, 2))
+    await rename(temp, this.recordPath(id))
+    return next
+  }
+
   /** Copies the original audio and writes its provenance beside it. Returns the saved path, or null if cancelled. */
-  async export(id: string, window: BrowserWindow): Promise<string | null> {
+  async export(id: string, window: BrowserWindow, options: { includeAudioChecks?: boolean } = {}): Promise<string | null> {
     const record = await this.get(id)
     const extension = record.audio.format
     const base = takeDisplayTitle(record).replace(/[<>:"/\\|?*\u0000-\u001f]+/g, ' ').replace(/\s+/g, ' ').trim().slice(0, 80) || 'Sound Studio take'
@@ -71,13 +95,23 @@ export class TakeStore {
     })
     if (canceled || !filePath) return null
     const target = filePath.toLowerCase().endsWith(`.${extension}`) ? filePath : `${filePath}.${extension}`
-    inspectAudio(new Uint8Array(await readFile(join(this.folder, record.audio.fileName))))
+    const bytes = new Uint8Array(await readFile(join(this.folder, record.audio.fileName)))
+    inspectAudio(bytes)
     await copyFile(join(this.folder, record.audio.fileName), target)
+    let audioChecks: TakeRecord['audioChecks'] = null
+    if (options.includeAudioChecks) {
+      if (!record.audioChecks) throw new Error('Run audio checks first to include a saved report in export provenance.')
+      if (record.audioChecks.sourceSha256 !== this.hashAudio(bytes)) {
+        throw new Error('The saved audio checks report no longer matches this audio file. Run audio checks again before export.')
+      }
+      audioChecks = record.audioChecks
+    }
     const provenance = {
       exportedBy: 'Sound Studio', exportedAt: new Date().toISOString(), audioFile: target.split(/[\\/]/).pop(),
       take: { id: record.id, createdAt: record.createdAt, title: record.title, workspace: record.workspace },
       audio: record.audio, request: { ...record.request, workflow: record.request.workflow ? { name: record.request.workflow.name } : null },
-      model: record.model, backend: record.backend, workflow: record.workflow
+      model: record.model, backend: record.backend, workflow: record.workflow,
+      audioChecks
     }
     await writeFile(target.replace(/\.[^.\\/]+$/, '.provenance.json'), JSON.stringify(provenance, null, 2))
     return target

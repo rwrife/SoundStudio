@@ -176,7 +176,8 @@ export class GenerationManager {
           workflowName: job.request.workflow?.name ?? null, provider: job.remoteNodes.length ? profile.provider?.name ?? 'Comfy.org partner node' : null
         },
         backend: { type: 'comfyui', endpoint: job.client.endpoint, promptId: job.promptId!, comfyuiVersion: job.comfyuiVersion, output: { ...file, type: 'output' }, remoteNodes: job.remoteNodes },
-        workflow: job.workflow
+        workflow: job.workflow,
+        audioChecks: null
       }))
       this.update(job, {
         status: 'completed', takeId: record.id, progress: null,

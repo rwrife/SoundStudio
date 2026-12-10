@@ -83,9 +83,10 @@ and can seek to each span's first frame without starting playback.
 ## Not implemented
 
 The in-app report is available only for generated WAV takes; FLAC,
-WAVE_FORMAT_EXTENSIBLE, and non-WAV audio are not decoded by this path. Reports
-are transient and are not saved or included in exports. The selected range is
-used for analysis only; it does not change the take's playback loop setting.
-The functions do not measure true peak or integrated loudness and do not
-determine artistic or perceptual quality. Future work can add hash-associated
-report persistence and export selection without changing the source audio.
+WAVE_FORMAT_EXTENSIBLE, and non-WAV audio are not decoded by this path. Saved
+reports are associated with the take's SHA-256 source hash and explicit options
+(range, quiet threshold, quiet minimum duration). Export includes a saved report
+only when explicitly selected by the user; otherwise provenance contains no
+audio-check report. The selected range is used for analysis only; it does not
+change the take's playback loop setting. The functions do not measure true peak
+or integrated loudness and do not determine artistic or perceptual quality.

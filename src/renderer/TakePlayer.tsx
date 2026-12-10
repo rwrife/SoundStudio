@@ -37,8 +37,20 @@ export function TakePlayer({ take }: { take: TakeRecord }) {
     let cancelled = false
     let url = ''
     setLoaded(null); setError(''); setPlaying(false); setTime(0); setDuration(take.audio.durationSeconds)
-    setRangeStartFrame('0'); setRangeEndFrame(''); setSourceFrameCount(null)
-    setMeasurements(null); setQuietSpans(null); setQuietPage(0); setCheckError(''); setChecking(false)
+    if (take.audioChecks) {
+      setRangeStartFrame(String(take.audioChecks.options.rangeStartFrame))
+      setRangeEndFrame(take.audioChecks.options.rangeEndFrame < take.audioChecks.sourceFrameCount ? String(take.audioChecks.options.rangeEndFrame) : '')
+      setQuietThreshold(String(take.audioChecks.options.quietMaximumAmplitude))
+      setQuietDuration(String(take.audioChecks.options.quietMinimumDurationMs))
+      setSourceFrameCount(take.audioChecks.sourceFrameCount)
+      setMeasurements(take.audioChecks.measurements)
+      setQuietSpans(take.audioChecks.quietSpans)
+    } else {
+      setRangeStartFrame('0'); setRangeEndFrame(''); setSourceFrameCount(null)
+      setQuietThreshold('0.001'); setQuietDuration('100')
+      setMeasurements(null); setQuietSpans(null)
+    }
+    setQuietPage(0); setCheckError(''); setChecking(false)
     setSeamPreview(null); setSeamPlaying(false); setSeamError('')
     void (async () => {
       const result = await window.soundStudio?.readTakeAudio(take.id)
@@ -122,6 +134,19 @@ export function TakePlayer({ take }: { take: TakeRecord }) {
       setQuietSpans(quietSpans)
       setSeamPreview(seamPreview)
       setQuietPage(0)
+      const saved = await window.soundStudio?.saveTakeAudioChecks(take.id, {
+        sourceFrameCount: sourceFrames,
+        options: {
+          rangeStartFrame: range.startFrame,
+          rangeEndFrame: range.endFrame,
+          quietMaximumAmplitude: Number(quietThreshold),
+          quietMinimumDurationMs: Number(quietDuration)
+        },
+        measurements,
+        quietSpans
+      })
+      if (!saved) throw new Error('Audio checks can be saved only in the desktop app.')
+      if (!saved.ok) throw new Error(saved.error)
     } catch (error) {
       setCheckError(error instanceof Error ? error.message : String(error))
     } finally {
