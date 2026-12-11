@@ -11,7 +11,7 @@ const quietSpansPerPage = 20
 type Loaded = { url: string; info: AudioInfo; peaks: number[] | null; silent: boolean; decodeError: string }
 
 /** Plays a stored take. The waveform and silence check come from decoding the actual file. */
-export function TakePlayer({ take }: { take: TakeRecord }) {
+export function TakePlayer({ take, saveAudioChecks }: { take: TakeRecord; saveAudioChecks: (id: string, report: unknown) => Promise<TakeRecord> }) {
   const audioRef = useRef<HTMLAudioElement>(null)
   const [loaded, setLoaded] = useState<Loaded | null>(null)
   const [error, setError] = useState('')
@@ -37,25 +37,26 @@ export function TakePlayer({ take }: { take: TakeRecord }) {
     let cancelled = false
     let url = ''
     setLoaded(null); setError(''); setPlaying(false); setTime(0); setDuration(take.audio.durationSeconds)
-    if (take.audioChecks) {
-      setRangeStartFrame(String(take.audioChecks.options.rangeStartFrame))
-      setRangeEndFrame(take.audioChecks.options.rangeEndFrame < take.audioChecks.sourceFrameCount ? String(take.audioChecks.options.rangeEndFrame) : '')
-      setQuietThreshold(String(take.audioChecks.options.quietMaximumAmplitude))
-      setQuietDuration(String(take.audioChecks.options.quietMinimumDurationMs))
-      setSourceFrameCount(take.audioChecks.sourceFrameCount)
-      setMeasurements(take.audioChecks.measurements)
-      setQuietSpans(take.audioChecks.quietSpans)
-    } else {
-      setRangeStartFrame('0'); setRangeEndFrame(''); setSourceFrameCount(null)
-      setQuietThreshold('0.001'); setQuietDuration('100')
-      setMeasurements(null); setQuietSpans(null)
-    }
+    setRangeStartFrame('0'); setRangeEndFrame(''); setSourceFrameCount(null)
+    setQuietThreshold('0.001'); setQuietDuration('100')
+    setMeasurements(null); setQuietSpans(null)
     setQuietPage(0); setCheckError(''); setChecking(false)
     setSeamPreview(null); setSeamPlaying(false); setSeamError('')
     void (async () => {
       const result = await window.soundStudio?.readTakeAudio(take.id)
       if (cancelled || !result) return
       if (!result.ok) { setError(result.error); return }
+      if (take.audioChecks) {
+        if (take.audioChecks.sourceSha256 === result.value.sourceSha256) {
+          setRangeStartFrame(String(take.audioChecks.options.rangeStartFrame))
+          setRangeEndFrame(take.audioChecks.options.rangeEndFrame < take.audioChecks.sourceFrameCount ? String(take.audioChecks.options.rangeEndFrame) : '')
+          setQuietThreshold(String(take.audioChecks.options.quietMaximumAmplitude))
+          setQuietDuration(String(take.audioChecks.options.quietMinimumDurationMs))
+          setSourceFrameCount(take.audioChecks.sourceFrameCount)
+          setMeasurements(take.audioChecks.measurements)
+          setQuietSpans(take.audioChecks.quietSpans)
+        } else setCheckError('The saved report no longer matches this audio. Run audio checks again.')
+      }
       const { bytes, mimeType, info } = result.value
       url = URL.createObjectURL(new Blob([bytes.slice().buffer as ArrayBuffer], { type: mimeType }))
       let peaks: number[] | null = null
@@ -129,12 +130,8 @@ export function TakePlayer({ take }: { take: TakeRecord }) {
       const measurements = measureAudio(decoded.channels, decoded.sampleRate, range)
       const quietSpans = findQuietSpans(decoded.channels, decoded.sampleRate, range, Number(quietThreshold), Number(quietDuration))
       const seamPreview = createLoopSeamPreview(decoded.channels, decoded.sampleRate, range)
-      setSourceFrameCount(sourceFrames)
-      setMeasurements(measurements)
-      setQuietSpans(quietSpans)
-      setSeamPreview(seamPreview)
-      setQuietPage(0)
-      const saved = await window.soundStudio?.saveTakeAudioChecks(take.id, {
+      await saveAudioChecks(take.id, {
+        sourceSha256: result.value.sourceSha256,
         sourceFrameCount: sourceFrames,
         options: {
           rangeStartFrame: range.startFrame,
@@ -145,8 +142,11 @@ export function TakePlayer({ take }: { take: TakeRecord }) {
         measurements,
         quietSpans
       })
-      if (!saved) throw new Error('Audio checks can be saved only in the desktop app.')
-      if (!saved.ok) throw new Error(saved.error)
+      setSourceFrameCount(sourceFrames)
+      setMeasurements(measurements)
+      setQuietSpans(quietSpans)
+      setSeamPreview(seamPreview)
+      setQuietPage(0)
     } catch (error) {
       setCheckError(error instanceof Error ? error.message : String(error))
     } finally {
@@ -240,7 +240,7 @@ export function TakePlayer({ take }: { take: TakeRecord }) {
         </label>
       </div>}
       <div className="audio-check-actions">
-        <button className="text-button" disabled={checking || take.audio.format !== 'wav'} onClick={() => void runAudioChecks()}>
+        <button className="text-button" disabled={!loaded || checking || take.audio.format !== 'wav'} onClick={() => void runAudioChecks()}>
           <Activity size={14} /> {checking ? 'Checking audio...' : 'Run audio checks'}
         </button>
         {take.audio.format !== 'wav' && <span className="field-hint">Read-only checks currently support WAV takes only.</span>}

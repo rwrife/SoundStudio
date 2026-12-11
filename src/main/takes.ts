@@ -1,6 +1,6 @@
 import { app, dialog, type BrowserWindow } from 'electron'
 import { createHash, randomUUID } from 'node:crypto'
-import { copyFile, mkdir, readdir, readFile, rename, rm, writeFile } from 'node:fs/promises'
+import { mkdir, readdir, readFile, rename, rm, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import { audioMimeTypes, inspectAudio } from '../shared/audio'
 import type { TakeAudio, TakeList } from '../shared/bridge'
@@ -56,7 +56,7 @@ export class TakeStore {
     const record = await this.get(id)
     const bytes = new Uint8Array(await readFile(join(this.folder, record.audio.fileName)))
     const info = inspectAudio(bytes)
-    return { bytes, mimeType: audioMimeTypes[info.format], info }
+    return { bytes, mimeType: audioMimeTypes[info.format], info, sourceSha256: this.hashAudio(bytes) }
   }
 
   private hashAudio(bytes: Uint8Array) {
@@ -67,13 +67,18 @@ export class TakeStore {
     const record = await this.get(id)
     if (record.audio.format !== 'wav') throw new Error('Audio checks can be saved only for WAV takes.')
     const report = parseTakeAudioChecksDraft(value)
+    if (typeof value !== 'object' || value === null || !('sourceSha256' in value)
+      || typeof value.sourceSha256 !== 'string' || !/^[0-9a-f]{64}$/.test(value.sourceSha256)) {
+      throw new Error('Audio checks need the hash of the analyzed audio.')
+    }
     const bytes = new Uint8Array(await readFile(join(this.folder, record.audio.fileName)))
+    if (this.hashAudio(bytes) !== value.sourceSha256) throw new Error('The audio changed during checks. Run audio checks again.')
     const next: TakeRecord = {
       ...record,
       audioChecks: {
         version: 1,
         savedAt: new Date().toISOString(),
-        sourceSha256: this.hashAudio(bytes),
+        sourceSha256: value.sourceSha256,
         ...report
       }
     }
@@ -97,7 +102,6 @@ export class TakeStore {
     const target = filePath.toLowerCase().endsWith(`.${extension}`) ? filePath : `${filePath}.${extension}`
     const bytes = new Uint8Array(await readFile(join(this.folder, record.audio.fileName)))
     inspectAudio(bytes)
-    await copyFile(join(this.folder, record.audio.fileName), target)
     let audioChecks: TakeRecord['audioChecks'] = null
     if (options.includeAudioChecks) {
       if (!record.audioChecks) throw new Error('Run audio checks first to include a saved report in export provenance.')
@@ -106,6 +110,7 @@ export class TakeStore {
       }
       audioChecks = record.audioChecks
     }
+    await writeFile(target, bytes)
     const provenance = {
       exportedBy: 'Sound Studio', exportedAt: new Date().toISOString(), audioFile: target.split(/[\\/]/).pop(),
       take: { id: record.id, createdAt: record.createdAt, title: record.title, workspace: record.workspace },

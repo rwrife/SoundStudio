@@ -87,6 +87,8 @@ WAVE_FORMAT_EXTENSIBLE, and non-WAV audio are not decoded by this path. Saved
 reports are associated with the take's SHA-256 source hash and explicit options
 (range, quiet threshold, quiet minimum duration). Export includes a saved report
 only when explicitly selected by the user; otherwise provenance contains no
-audio-check report. The selected range is used for analysis only; it does not
+audio-check report. Saving checks rejects audio that changed after it was read;
+loading or exporting a report rejects a source hash mismatch. Export writes the
+same byte snapshot that was checked against the report. The selected range is used for analysis only; it does not
 change the take's playback loop setting. The functions do not measure true peak
 or integrated loudness and do not determine artistic or perceptual quality.

@@ -6,7 +6,7 @@ import type { ComputerSummary } from './hardware'
 import type { DecomposerApi } from './decomposer'
 
 export interface TakeList { takes: TakeRecord[]; unreadable: number }
-export interface TakeAudio { bytes: Uint8Array; mimeType: string; info: AudioInfo }
+export interface TakeAudio { bytes: Uint8Array; mimeType: string; info: AudioInfo; sourceSha256: string }
 
 /** The complete surface the renderer can reach. Main validates every argument. */
 export interface SoundStudioBridge {

@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict'
+import { createHash } from 'node:crypto'
 import { existsSync } from 'node:fs'
 import { mkdtemp, mkdir, readFile, readdir, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
@@ -598,6 +599,42 @@ try {
   const provenance = JSON.parse(await readFile(join(exportDir, 'after-hours.provenance.json'), 'utf8'))
   assert.match(JSON.stringify(provenance), /musicgen-small/)
   assert.match(JSON.stringify(provenance), /lo-fi/)
+  assert.equal(provenance.audioChecks, null, 'Checks are omitted unless explicitly selected')
+
+  const checksChoice = page.getByRole('checkbox', { name: /Include saved audio checks in export provenance/ })
+  await checksChoice.check()
+  await page.getByRole('button', { name: 'Export audio', exact: true }).click()
+  await page.getByText(/with a \.provenance\.json record and saved audio checks/).waitFor()
+  const checkedProvenance = JSON.parse(await readFile(join(exportDir, 'after-hours.provenance.json'), 'utf8'))
+  const originalExport = await readFile(exportPath)
+  assert.equal(checkedProvenance.audioChecks.sourceSha256, createHash('sha256').update(originalExport).digest('hex'))
+  assert.equal(checkedProvenance.audioChecks.options.rangeStartFrame, 0)
+
+  const currentTake = await page.evaluate(async () => {
+    const result = await window.soundStudio.listTakes()
+    if (!result.ok) throw new Error(result.error)
+    return result.value.takes.find(take => take.model.workflowName === 'musicgen-small')
+  })
+  assert.ok(currentTake?.audioChecks)
+  const sourcePath = join(userData, 'takes', currentTake.audio.fileName)
+  const originalSource = await readFile(sourcePath)
+  const changedSource = Buffer.from(originalSource)
+  changedSource[changedSource.length - 1] ^= 1
+  await writeFile(sourcePath, changedSource)
+  const staleSave = await page.evaluate(async take => window.soundStudio.saveTakeAudioChecks(take.id, take.audioChecks), currentTake)
+  assert.equal(staleSave.ok, false, 'A report cannot be saved against different audio')
+  assert.match(staleSave.error, /audio changed during checks/i)
+  const existingExport = Buffer.from('do not overwrite')
+  await writeFile(exportPath, existingExport)
+  const staleExport = await page.evaluate(async id => window.soundStudio.exportTake(id, { includeAudioChecks: true }), currentTake.id)
+  assert.equal(staleExport.ok, false, 'A stale report cannot be exported')
+  assert.deepEqual(await readFile(exportPath), existingExport, 'A rejected export does not overwrite the destination')
+  await musicTakes.filter({ hasText: 'ACE-Step 1.5 Turbo' }).click()
+  assert.equal(await checksChoice.isChecked(), false, 'Export selection does not carry to a different take')
+  await musicTakes.filter({ hasText: 'musicgen-small' }).click()
+  await page.getByText(/saved report no longer matches this audio/).waitFor()
+  assert.equal(await report.count(), 0, 'A stale report is not shown for changed audio')
+  await writeFile(sourcePath, originalSource)
 
   // The library lists every take, reports unreadable records without touching them, and deletes on confirmation.
   const takesDir = join(userData, 'takes')

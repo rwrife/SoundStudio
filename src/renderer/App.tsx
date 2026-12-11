@@ -42,7 +42,7 @@ export function App() {
   const [runtimeRevision, setRuntimeRevision] = useState(0)
   const [feedback, setFeedback] = useState<Feedback>(null)
   const [selectedTakes, setSelectedTakes] = useState<Record<Workspace, string | null>>({ effects: null, music: null })
-  const [includeChecksOnExport, setIncludeChecksOnExport] = useState<Record<Workspace, boolean>>({ effects: false, music: false })
+  const [includeChecksOnExport, setIncludeChecksOnExport] = useState<Record<Workspace, string | null>>({ effects: null, music: null })
   const [starting, setStarting] = useState(false)
   const seenCompleted = useRef(new Set<string>())
   const mainRef = useRef<HTMLElement>(null)
@@ -296,8 +296,8 @@ export function App() {
             </> : <>
               {selectedTake ? <TakeSummary take={selectedTake} /> : <div className="summary-card"><ArrowDownToLine size={24} /><h3>Ready when your sound is</h3><p>Generate and review a take, then export it here.</p></div>}
               <div className="info-box"><Info size={17} /><p>Export copies the original {selectedTake?.audio.format.toUpperCase() ?? 'audio'} file and writes a .provenance.json with the prompt, model, settings and workflow beside it.</p></div>
-              {selectedTake?.audioChecks && <label className="check-field"><input type="checkbox" checked={includeChecksOnExport[workspace]}
-                onChange={event => setIncludeChecksOnExport(current => ({ ...current, [workspace]: event.target.checked }))} />
+              {selectedTake?.audioChecks && <label className="check-field"><input type="checkbox" checked={includeChecksOnExport[workspace] === selectedTake.id}
+                onChange={event => setIncludeChecksOnExport(current => ({ ...current, [workspace]: event.target.checked ? selectedTake.id : null }))} />
                 <span>Include saved audio checks in export provenance<small>Adds the hash-matched report and options to the .provenance.json file. Audio is unchanged.</small></span>
               </label>}
             </>}
@@ -316,7 +316,7 @@ export function App() {
                   {starting ? <LoaderCircle size={16} className="spin" /> : <Sparkles size={16} />} Generate {noun}</button>
                 : draft.step === 'review' ? <button className="primary full" disabled={!selectedTake} aria-describedby="action-reason" onClick={() => selectStep('export')}>Continue to export <ArrowRight size={16} /></button>
                 : <button className="primary full" disabled={!selectedTake || !backend.available} aria-describedby="action-reason"
-                  onClick={() => selectedTake && void exportTake(selectedTake, includeChecksOnExport[workspace] ? { includeAudioChecks: true } : undefined)}><ArrowDownToLine size={16} /> Export audio</button>}
+                  onClick={() => selectedTake && void exportTake(selectedTake, includeChecksOnExport[workspace] === selectedTake.id ? { includeAudioChecks: true } : undefined)}><ArrowDownToLine size={16} /> Export audio</button>}
               <p id="action-reason" className="action-note">{draft.step === 'brief' ? 'Save the idea. The sound comes next.'
                 : draft.step === 'generate' ? generateReason
                 : draft.step === 'review' ? (selectedTake ? 'Happy with this take? Take it with you.' : 'No takes yet.')
@@ -342,7 +342,7 @@ export function App() {
               <span className="outline-badge"><span className={`status-dot ${activeJob || selectedTake ? 'blue' : ''}`} /> {activeJob ? statusLabel[activeJob.status] : selectedTake ? 'Take loaded' : 'No audio yet'}</span>
             </div>
 
-            {selectedTake ? <TakePlayer key={selectedTake.id} take={selectedTake} /> : <section className="sound-canvas" aria-label="Audio preview">
+            {selectedTake ? <TakePlayer key={selectedTake.id} take={selectedTake} saveAudioChecks={backend.saveTakeAudioChecks} /> : <section className="sound-canvas" aria-label="Audio preview">
               <div className="canvas-toolbar"><span><AudioLines size={14} /> {isMusic ? 'MUSIC PREVIEW' : 'WAVEFORM'}</span><span>{activeJob ? 'GENERATING' : 'NO AUDIO LOADED'}</span></div>
               <div className="canvas-empty">
                 <div className="sound-illustration" aria-hidden="true"><div className="orbit orbit-one" /><div className="orbit orbit-two" /><div className="wave-mark"><AudioLines size={52} strokeWidth={1.2} /></div><span className="orbit-point point-one" /><span className="orbit-point point-two" /></div>
