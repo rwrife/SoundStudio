@@ -1,29 +1,62 @@
 import { useEffect, useRef, useState } from 'react'
-import { AlertTriangle, AudioLines, Pause, Play, SkipBack } from 'lucide-react'
+import { Activity, AlertTriangle, AudioLines, Pause, Play, SkipBack } from 'lucide-react'
 import { describeAudio, formatTime, type AudioInfo } from '../shared/audio'
+import { decodeWav } from '../shared/audioDecoder'
+import { createLoopSeamPreview, findQuietSpans, measureAudio, type AudioMeasurements, type LoopSeamPreview, type QuietSpanAnalysis } from '../shared/audioMeasurements'
 import { takeDisplayTitle, type TakeRecord } from '../shared/generation'
 
 const barCount = 120
+const quietSpansPerPage = 20
 
 type Loaded = { url: string; info: AudioInfo; peaks: number[] | null; silent: boolean; decodeError: string }
 
 /** Plays a stored take. The waveform and silence check come from decoding the actual file. */
-export function TakePlayer({ take }: { take: TakeRecord }) {
+export function TakePlayer({ take, saveAudioChecks }: { take: TakeRecord; saveAudioChecks: (id: string, report: unknown) => Promise<TakeRecord> }) {
   const audioRef = useRef<HTMLAudioElement>(null)
   const [loaded, setLoaded] = useState<Loaded | null>(null)
   const [error, setError] = useState('')
   const [playing, setPlaying] = useState(false)
   const [time, setTime] = useState(0)
   const [duration, setDuration] = useState<number | null>(take.audio.durationSeconds)
+  const [measurements, setMeasurements] = useState<AudioMeasurements | null>(null)
+  const [checking, setChecking] = useState(false)
+  const [checkError, setCheckError] = useState('')
+  const [quietThreshold, setQuietThreshold] = useState('0.001')
+  const [quietDuration, setQuietDuration] = useState('100')
+  const [quietSpans, setQuietSpans] = useState<QuietSpanAnalysis | null>(null)
+  const [quietPage, setQuietPage] = useState(0)
+  const [rangeStartFrame, setRangeStartFrame] = useState('0')
+  const [rangeEndFrame, setRangeEndFrame] = useState('')
+  const [sourceFrameCount, setSourceFrameCount] = useState<number | null>(null)
+  const [seamPreview, setSeamPreview] = useState<LoopSeamPreview | null>(null)
+  const [seamPlaying, setSeamPlaying] = useState(false)
+  const [seamError, setSeamError] = useState('')
+  const seamPlaybackRef = useRef<{ context: AudioContext; source: AudioBufferSourceNode } | null>(null)
 
   useEffect(() => {
     let cancelled = false
     let url = ''
     setLoaded(null); setError(''); setPlaying(false); setTime(0); setDuration(take.audio.durationSeconds)
+    setRangeStartFrame('0'); setRangeEndFrame(''); setSourceFrameCount(null)
+    setQuietThreshold('0.001'); setQuietDuration('100')
+    setMeasurements(null); setQuietSpans(null)
+    setQuietPage(0); setCheckError(''); setChecking(false)
+    setSeamPreview(null); setSeamPlaying(false); setSeamError('')
     void (async () => {
       const result = await window.soundStudio?.readTakeAudio(take.id)
       if (cancelled || !result) return
       if (!result.ok) { setError(result.error); return }
+      if (take.audioChecks) {
+        if (take.audioChecks.sourceSha256 === result.value.sourceSha256) {
+          setRangeStartFrame(String(take.audioChecks.options.rangeStartFrame))
+          setRangeEndFrame(take.audioChecks.options.rangeEndFrame < take.audioChecks.sourceFrameCount ? String(take.audioChecks.options.rangeEndFrame) : '')
+          setQuietThreshold(String(take.audioChecks.options.quietMaximumAmplitude))
+          setQuietDuration(String(take.audioChecks.options.quietMinimumDurationMs))
+          setSourceFrameCount(take.audioChecks.sourceFrameCount)
+          setMeasurements(take.audioChecks.measurements)
+          setQuietSpans(take.audioChecks.quietSpans)
+        } else setCheckError('The saved report no longer matches this audio. Run audio checks again.')
+      }
       const { bytes, mimeType, info } = result.value
       url = URL.createObjectURL(new Blob([bytes.slice().buffer as ArrayBuffer], { type: mimeType }))
       let peaks: number[] | null = null
@@ -53,7 +86,18 @@ export function TakePlayer({ take }: { take: TakeRecord }) {
       if (cancelled) { URL.revokeObjectURL(url); return }
       setLoaded({ url, info, peaks, silent, decodeError })
     })()
-    return () => { cancelled = true; if (url) URL.revokeObjectURL(url) }
+    return () => {
+      cancelled = true
+      if (url) URL.revokeObjectURL(url)
+      const playback = seamPlaybackRef.current
+      if (playback) {
+        seamPlaybackRef.current = null
+        playback.source.onended = null
+        playback.source.stop()
+        playback.source.disconnect()
+        void playback.context.close()
+      }
+    }
   }, [take.id, take.audio.durationSeconds])
 
   async function toggle() {
@@ -64,9 +108,111 @@ export function TakePlayer({ take }: { take: TakeRecord }) {
     } else audio.pause()
   }
 
+  async function runAudioChecks() {
+    setChecking(true)
+    setCheckError('')
+    setMeasurements(null)
+    setQuietSpans(null)
+    setSeamPreview(null)
+    setSeamError('')
+    try {
+      if (!quietThreshold.trim() || !quietDuration.trim()) throw new Error('Enter a quiet-span threshold and minimum duration.')
+      const result = await window.soundStudio?.readTakeAudio(take.id)
+      if (!result) throw new Error('Audio checks are available in the desktop app.')
+      if (!result.ok) throw new Error(result.error)
+      const decoded = decodeWav(result.value.bytes)
+      const sourceFrames = decoded.channels[0].length
+      const startValue = rangeStartFrame.trim()
+      const endValue = rangeEndFrame.trim()
+      if (!startValue || !Number.isSafeInteger(Number(startValue))) throw new Error('Loop range start must be a whole frame number.')
+      if (endValue && !Number.isSafeInteger(Number(endValue))) throw new Error('Loop range end must be a whole frame number.')
+      const range = { startFrame: Number(startValue), endFrame: endValue ? Number(endValue) : sourceFrames }
+      const measurements = measureAudio(decoded.channels, decoded.sampleRate, range)
+      const quietSpans = findQuietSpans(decoded.channels, decoded.sampleRate, range, Number(quietThreshold), Number(quietDuration))
+      const seamPreview = createLoopSeamPreview(decoded.channels, decoded.sampleRate, range)
+      await saveAudioChecks(take.id, {
+        sourceSha256: result.value.sourceSha256,
+        sourceFrameCount: sourceFrames,
+        options: {
+          rangeStartFrame: range.startFrame,
+          rangeEndFrame: range.endFrame,
+          quietMaximumAmplitude: Number(quietThreshold),
+          quietMinimumDurationMs: Number(quietDuration)
+        },
+        measurements,
+        quietSpans
+      })
+      setSourceFrameCount(sourceFrames)
+      setMeasurements(measurements)
+      setQuietSpans(quietSpans)
+      setSeamPreview(seamPreview)
+      setQuietPage(0)
+    } catch (error) {
+      setCheckError(error instanceof Error ? error.message : String(error))
+    } finally {
+      setChecking(false)
+    }
+  }
+
   function restart() {
     if (audioRef.current) audioRef.current.currentTime = 0
     setTime(0)
+  }
+
+  function seekToMeasurementFrame(frame: number) {
+    const audio = audioRef.current
+    if (!audio || !measurements) return
+    const next = frame / measurements.sampleRate
+    audio.currentTime = next
+    setTime(next)
+  }
+
+  function stopSeamAudition() {
+    const playback = seamPlaybackRef.current
+    seamPlaybackRef.current = null
+    if (playback) {
+      playback.source.onended = null
+      playback.source.stop()
+      playback.source.disconnect()
+      void playback.context.close()
+    }
+    setSeamPlaying(false)
+  }
+
+  function auditionSeam() {
+    if (!seamPreview) return
+    stopSeamAudition()
+    setSeamError('')
+    audioRef.current?.pause()
+    let context: AudioContext | null = null
+    let source: AudioBufferSourceNode | null = null
+    try {
+      const audioContext = new AudioContext()
+      context = audioContext
+      const buffer = audioContext.createBuffer(seamPreview.channels.length, seamPreview.channels[0].length, seamPreview.sampleRate)
+      seamPreview.channels.forEach((channel, index) => buffer.getChannelData(index).set(channel))
+      const audioSource = audioContext.createBufferSource()
+      source = audioSource
+      audioSource.buffer = buffer
+      audioSource.connect(audioContext.destination)
+      const playback = { context: audioContext, source: audioSource }
+      audioSource.onended = () => {
+        if (seamPlaybackRef.current === playback) {
+          seamPlaybackRef.current = null
+          setSeamPlaying(false)
+        }
+        audioSource.disconnect()
+        void audioContext.close()
+      }
+      seamPlaybackRef.current = playback
+      audioSource.start()
+      setSeamPlaying(true)
+    } catch (error) {
+      seamPlaybackRef.current = null
+      source?.disconnect()
+      if (context) void context.close()
+      setSeamError(error instanceof Error ? error.message : String(error))
+    }
   }
 
   const total = duration ?? 0
@@ -79,6 +225,80 @@ export function TakePlayer({ take }: { take: TakeRecord }) {
       <p className="eyebrow">SELECTED TAKE</p>
       <h3 className="take-title">{takeDisplayTitle(take)}</h3>
       <p className="take-meta">{take.model.workflowName ?? take.model.label} / seed {take.request.seed} / {new Date(take.createdAt).toLocaleString()}</p>
+      {take.audio.format === 'wav' && <div className="audio-check-options">
+        <label>Loop range start frame (inclusive)
+          <input type="number" min="0" step="1" value={rangeStartFrame} onChange={event => setRangeStartFrame(event.target.value)} />
+        </label>
+        <label>Loop range end frame (exclusive; blank uses file end)
+          <input type="number" min="1" step="1" value={rangeEndFrame} onChange={event => setRangeEndFrame(event.target.value)} />
+        </label>
+        <label>Quiet-span maximum amplitude (linear, 0–1)
+          <input type="number" min="0" max="1" step="any" value={quietThreshold} onChange={event => setQuietThreshold(event.target.value)} />
+        </label>
+        <label>Quiet-span minimum duration (ms)
+          <input type="number" min="0" step="any" value={quietDuration} onChange={event => setQuietDuration(event.target.value)} />
+        </label>
+      </div>}
+      <div className="audio-check-actions">
+        <button className="text-button" disabled={!loaded || checking || take.audio.format !== 'wav'} onClick={() => void runAudioChecks()}>
+          <Activity size={14} /> {checking ? 'Checking audio...' : 'Run audio checks'}
+        </button>
+        {take.audio.format !== 'wav' && <span className="field-hint">Read-only checks currently support WAV takes only.</span>}
+      </div>
+      {checkError && <p className="warning-text" role="alert"><AlertTriangle size={14} /> Audio checks could not run: {checkError}</p>}
+      {measurements && <section className="audio-check-report" aria-label="Audio checks report">
+        <h4>Measured audio / {measurements.algorithm}</h4>
+        <p className="field-hint">Analyzed frames {measurements.range.startFrame} to {measurements.range.endFrame} (end exclusive) of {sourceFrameCount} file frames, {measurements.sampleRate.toLocaleString()} Hz. Measurements only; no quality verdict or audio changes.</p>
+        <div className="audio-check-table-wrap"><table className="audio-check-table">
+          <thead><tr><th>Channel</th><th>Sample peak<br />(linear)</th><th>RMS<br />(linear)</th><th>DC offset<br />(linear)</th><th>Full-scale<br />(samples)</th><th>Boundary step<br />(signed linear)</th><th>Max internal step<br />(linear)</th><th>Max step frame</th><th>Playback</th></tr></thead>
+          <tbody>{measurements.channels.map((channel, index) => {
+            const maxStepFrame = channel.maximumAdjacentStepFrame
+            return <tr key={index}>
+              <th scope="row">{index + 1}</th><td>{channel.samplePeak.toPrecision(5)}</td><td>{channel.rms.toPrecision(5)}</td>
+              <td>{channel.dcOffset.toPrecision(5)}</td><td>{channel.fullScaleSamples}</td>
+              <td>{channel.boundaryStep.toPrecision(5)}</td><td>{channel.maximumAdjacentStep.toPrecision(5)}</td>
+              <td>{maxStepFrame ?? 'N/A'}</td><td>{maxStepFrame !== null &&
+                <button className="text-button" disabled={!loaded} aria-label={`Seek to channel ${index + 1} maximum internal step`}
+                  onClick={() => seekToMeasurementFrame(maxStepFrame)}>Seek</button>}</td>
+            </tr>
+          })}</tbody>
+        </table></div>
+        <p className="field-hint">Use a channel's Seek control to move playback to its largest internal sample step, then play to hear it in context. This is diagnostic evidence, not a quality verdict.</p>
+        <div className="audio-check-actions">
+          <button className="text-button" disabled={!loaded} onClick={() => seekToMeasurementFrame(measurements.range.startFrame)}>Seek to boundary start</button>
+          <button className="text-button" disabled={!loaded} onClick={() => seekToMeasurementFrame(Math.max(measurements.range.startFrame, measurements.range.endFrame - 1 - Math.floor(measurements.sampleRate / 4)))}>Seek before boundary end</button>
+        </div>
+        <p className="field-hint">The end control seeks up to 0.25 seconds before the last measured sample. These controls do not start playback or change the take's loop setting.</p>
+        {seamPreview && <section aria-label="Loop-range boundary audition">
+          <h4>Loop-range boundary audition / {seamPreview.algorithm}</h4>
+          <p className="field-hint">One-shot excerpt: tail frames {seamPreview.tailStartFrame}–{seamPreview.range.endFrame} (end exclusive) → loop-range boundary → head frames {seamPreview.range.startFrame}–{seamPreview.headEndFrame}. Up to 250 ms on each side; this is evidence to audition, not a seamless-loop verdict.</p>
+          <button className="text-button" aria-pressed={seamPlaying} onClick={() => seamPlaying ? stopSeamAudition() : auditionSeam()}>
+            {seamPlaying ? 'Stop seam audition' : 'Audition loop-range boundary'}
+          </button>
+          {seamError && <p className="warning-text" role="alert">Seam audition could not play: {seamError}</p>}
+        </section>}
+        {quietSpans && <section aria-label="Quiet spans">
+          <h4>Quiet spans / {quietSpans.algorithm}</h4>
+          <p className="field-hint">All channels at or below {quietSpans.maximumAmplitude} linear amplitude for at least {quietSpans.minimumDurationFrames} frames ({quietSpans.sampleRate.toLocaleString()} Hz). Quiet spans are not necessarily defects.</p>
+          {quietSpans.spans.length === 0 ? <p className="field-hint">No quiet spans matched these options.</p> : <>
+            <p className="field-hint">Showing {quietPage * quietSpansPerPage + 1}–{Math.min((quietPage + 1) * quietSpansPerPage, quietSpans.spans.length)} of {quietSpans.spans.length} spans. End frames are exclusive.</p>
+            <div className="audio-check-table-wrap"><table className="audio-check-table quiet-span-table">
+              <thead><tr><th>Span</th><th>Start frame</th><th>End frame</th><th>Peak (linear)</th><th>Playback</th></tr></thead>
+              <tbody>{quietSpans.spans.slice(quietPage * quietSpansPerPage, (quietPage + 1) * quietSpansPerPage).map((span, index) => {
+                const number = quietPage * quietSpansPerPage + index + 1
+                return <tr key={span.startFrame}><th scope="row">{number}</th><td>{span.startFrame}</td><td>{span.endFrame}</td><td>{span.peak.toPrecision(5)}</td><td>
+                  <button className="text-button" disabled={!loaded} aria-label={`Seek to quiet span ${number}`} onClick={() => seekToMeasurementFrame(span.startFrame)}>Seek</button>
+                </td></tr>
+              })}</tbody>
+            </table></div>
+            <div className="audio-check-actions">
+              <button className="text-button" disabled={quietPage === 0} onClick={() => setQuietPage(quietPage - 1)}>Previous spans</button>
+              <button className="text-button" disabled={(quietPage + 1) * quietSpansPerPage >= quietSpans.spans.length} onClick={() => setQuietPage(quietPage + 1)}>Next spans</button>
+            </div>
+          </>}
+        </section>}
+        <p className="field-hint">Sample peak is not true peak; RMS is not LUFS. Full-scale samples do not prove clipping, and boundary or internal steps do not prove loop quality.</p>
+      </section>}
       {loaded?.peaks ? <div className="waveform" role="img" aria-label={`Waveform of ${takeDisplayTitle(take)}`}>
         {loaded.peaks.map((peak, index) => <span key={index} className={index / barCount < progress ? 'played' : ''} style={{ height: `${Math.max(2, peak * 100)}%` }} />)}
       </div> : <div className="waveform waveform-empty">{error || loaded?.decodeError || 'Loading audio...'}</div>}

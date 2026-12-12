@@ -3,7 +3,7 @@ import { test } from 'node:test'
 import {
   assessHardware, assessReadiness, buildComfyWorkflow, buildGenerationRequest, createDefaultBackendSettings, estimateCostUsd,
   formatPromptError, importCustomWorkflow, interpretHistory, modelProfiles, normalizeEndpoint, outputNodeClass, parseBackendSettings,
-  parseTakeRecord, profilesFor, validateCloudConfiguration, validateCustomWorkflow, validateGenerationRequest,
+  parseTakeAudioChecksDraft, parseTakeAudioChecksReport, parseTakeRecord, profilesFor, validateCloudConfiguration, validateCustomWorkflow, validateGenerationRequest,
   type BackendStatus, type CloudStatus, type ModelChoice
 } from '../src/shared/generation'
 import { createInitialState } from '../src/shared/workspace'
@@ -236,13 +236,31 @@ test('ComfyUI history and errors are interpreted without inventing output', () =
 
 test('take records must match their id and contain a valid request', () => {
   const id = '12345678-1234-4234-8234-123456789abc'
+  const checksDraft = {
+    sourceFrameCount: 44100,
+    options: { rangeStartFrame: 0, rangeEndFrame: 44100, quietMaximumAmplitude: 0.001, quietMinimumDurationMs: 100 },
+    measurements: {
+      algorithm: 'normalized-pcm-v2', sampleRate: 44100, range: { startFrame: 0, endFrame: 44100 },
+      channels: [{ samplePeak: 1, rms: 0.25, dcOffset: 0, fullScaleSamples: 4, boundaryStep: 0.1, maximumAdjacentStep: 0.5, maximumAdjacentStepFrame: 22050 }]
+    },
+    quietSpans: {
+      algorithm: 'all-channels-quiet-v1', sampleRate: 44100, range: { startFrame: 0, endFrame: 44100 },
+      maximumAmplitude: 0.001, minimumDurationFrames: 4410, spans: [{ startFrame: 22000, endFrame: 26410, peak: 0.0007 }]
+    }
+  }
   const take = {
     version: 1, id, createdAt: new Date(0).toISOString(), workspace: 'effects', title: '',
     audio: { format: 'wav', sampleRate: 44100, channels: 1, bitsPerSample: 16, durationSeconds: 1, bytes: 88244, fileName: `${id}.wav` },
-    request: request('effects', 'stable-audio-open-1.0'), model: {}, backend: { remoteNodes: [] }, workflow: {}
+    request: request('effects', 'stable-audio-open-1.0'), model: {}, backend: { remoteNodes: [] }, workflow: {}, audioChecks: null
   }
   assert.equal(parseTakeRecord(take).id, id)
+  const saved = parseTakeAudioChecksReport({ version: 1, savedAt: new Date(0).toISOString(), sourceSha256: 'a'.repeat(64), ...checksDraft })
+  assert.equal(saved.sourceSha256.length, 64)
+  assert.equal(parseTakeAudioChecksDraft(checksDraft).measurements.algorithm, 'normalized-pcm-v2')
+  assert.equal(parseTakeRecord({ ...take, audioChecks: saved }).audioChecks?.quietSpans.algorithm, 'all-channels-quiet-v1')
   assert.throws(() => parseTakeRecord({ ...take, id: '../../evil' }))
   assert.throws(() => parseTakeRecord({ ...take, audio: { ...take.audio, fileName: '../other.wav' } }))
   assert.throws(() => parseTakeRecord({ ...take, request: { ...take.request, durationSeconds: 999 } }))
+  assert.throws(() => parseTakeAudioChecksDraft({ ...checksDraft, options: { ...checksDraft.options, rangeEndFrame: 50000 } }))
+  assert.throws(() => parseTakeAudioChecksReport({ version: 1, savedAt: new Date(0).toISOString(), sourceSha256: 'zzz', ...checksDraft }))
 })

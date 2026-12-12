@@ -1,4 +1,5 @@
 import type { AudioInfo } from './audio'
+import type { AudioMeasurements, QuietSpanAnalysis } from './audioMeasurements'
 import { formatMemory, memoryPair } from './hardware'
 import { effectCategories, musicGenres, musicKeys, musicMoods, type Draft, type Workspace } from './workspace'
 
@@ -770,9 +771,156 @@ export interface TakeRecord {
   model: { profileId: ModelProfileId; label: string; execution: Execution; checkpoint: string | null; textEncoder: string | null; workflowName: string | null; provider: string | null }
   backend: { type: 'comfyui'; endpoint: string; promptId: string; comfyuiVersion: string | null; output: ComfyOutputFile; remoteNodes: string[] }
   workflow: ComfyWorkflow
+  audioChecks: TakeAudioChecksReport | null
 }
 
 export const takeIdPattern = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/
+
+export interface TakeAudioChecksOptions {
+  rangeStartFrame: number
+  rangeEndFrame: number
+  quietMaximumAmplitude: number
+  quietMinimumDurationMs: number
+}
+
+export interface TakeAudioChecksDraft {
+  sourceFrameCount: number
+  options: TakeAudioChecksOptions
+  measurements: AudioMeasurements
+  quietSpans: QuietSpanAnalysis
+}
+
+export interface TakeAudioChecksReport extends TakeAudioChecksDraft {
+  version: 1
+  savedAt: string
+  sourceSha256: string
+}
+
+const isFiniteNumber = (value: unknown) => typeof value === 'number' && Number.isFinite(value)
+
+const asSafeInt = (value: unknown, message: string, minimum = Number.MIN_SAFE_INTEGER): number => {
+  if (!Number.isSafeInteger(value)) throw new Error(message)
+  const parsed = value as number
+  if (parsed < minimum) throw new Error(message)
+  return parsed
+}
+
+const asBoundedNumber = (value: unknown, message: string, minimum: number, maximum: number): number => {
+  if (!isFiniteNumber(value)) throw new Error(message)
+  const parsed = value as number
+  if (parsed < minimum || parsed > maximum) throw new Error(message)
+  return parsed
+}
+
+function parseAudioChecksOptions(value: unknown): TakeAudioChecksOptions {
+  if (!isRecord(value)) throw new Error('Unrecognized audio checks options.')
+  const record = value as Record<string, unknown>
+  const rangeStartFrame = asSafeInt(record.rangeStartFrame, 'Unrecognized audio checks options.')
+  const rangeEndFrame = asSafeInt(record.rangeEndFrame, 'Unrecognized audio checks options.')
+  const quietMaximumAmplitude = asBoundedNumber(record.quietMaximumAmplitude, 'Unrecognized audio checks options.', 0, 1)
+  const quietMinimumDurationMs = asBoundedNumber(record.quietMinimumDurationMs, 'Unrecognized audio checks options.', Number.EPSILON, Number.MAX_SAFE_INTEGER)
+  return { rangeStartFrame, rangeEndFrame, quietMaximumAmplitude, quietMinimumDurationMs }
+}
+
+function parseAudioMeasurements(value: unknown): AudioMeasurements {
+  if (!isRecord(value)) throw new Error('Unrecognized audio measurements.')
+  const record = value as Record<string, unknown>
+  if (record.algorithm !== 'normalized-pcm-v2') throw new Error('Unrecognized audio measurements.')
+  const sampleRate = asSafeInt(record.sampleRate, 'Unrecognized audio measurements.', 1)
+  const range = record.range
+  const channels = record.channels
+  if (!isRecord(range) || !Array.isArray(channels) || channels.length < 1 || channels.length > 8) {
+    throw new Error('Unrecognized audio measurements.')
+  }
+  const startFrame = asSafeInt(range.startFrame, 'Unrecognized audio measurements.', 0)
+  const endFrame = asSafeInt(range.endFrame, 'Unrecognized audio measurements.', 1)
+  if (endFrame <= startFrame) throw new Error('Unrecognized audio measurements.')
+  const parsedChannels = channels.map(channel => {
+    if (!isRecord(channel)) throw new Error('Unrecognized channel measurements.')
+    const samplePeak = asBoundedNumber(channel.samplePeak, 'Unrecognized channel measurements.', 0, 1)
+    const rms = asBoundedNumber(channel.rms, 'Unrecognized channel measurements.', 0, 1)
+    const dcOffset = asBoundedNumber(channel.dcOffset, 'Unrecognized channel measurements.', -1, 1)
+    const fullScaleSamples = asSafeInt(channel.fullScaleSamples, 'Unrecognized channel measurements.', 0)
+    const boundaryStep = asBoundedNumber(channel.boundaryStep, 'Unrecognized channel measurements.', -2, 2)
+    const maximumAdjacentStep = asBoundedNumber(channel.maximumAdjacentStep, 'Unrecognized channel measurements.', 0, 2)
+    const maximumAdjacentStepFrame = channel.maximumAdjacentStepFrame
+    if (maximumAdjacentStepFrame !== null && !Number.isSafeInteger(maximumAdjacentStepFrame)) {
+      throw new Error('Unrecognized channel measurements.')
+    }
+    return {
+      samplePeak,
+      rms,
+      dcOffset,
+      fullScaleSamples,
+      boundaryStep,
+      maximumAdjacentStep,
+      maximumAdjacentStepFrame: maximumAdjacentStepFrame as number | null
+    }
+  })
+  return {
+    algorithm: 'normalized-pcm-v2',
+    sampleRate,
+    range: { startFrame, endFrame },
+    channels: parsedChannels
+  }
+}
+
+function parseQuietSpanAnalysis(value: unknown): QuietSpanAnalysis {
+  if (!isRecord(value)) throw new Error('Unrecognized quiet-span analysis.')
+  const record = value as Record<string, unknown>
+  if (record.algorithm !== 'all-channels-quiet-v1') throw new Error('Unrecognized quiet-span analysis.')
+  const sampleRate = asSafeInt(record.sampleRate, 'Unrecognized quiet-span analysis.', 1)
+  const range = record.range
+  const spans = record.spans
+  if (!isRecord(range) || !Array.isArray(spans)) {
+    throw new Error('Unrecognized quiet-span analysis.')
+  }
+  const startFrame = asSafeInt(range.startFrame, 'Unrecognized quiet-span analysis.', 0)
+  const endFrame = asSafeInt(range.endFrame, 'Unrecognized quiet-span analysis.', 1)
+  if (endFrame <= startFrame) throw new Error('Unrecognized quiet-span analysis.')
+  const maximumAmplitude = asBoundedNumber(record.maximumAmplitude, 'Unrecognized quiet-span analysis.', 0, 1)
+  const minimumDurationFrames = asSafeInt(record.minimumDurationFrames, 'Unrecognized quiet-span analysis.', 1)
+  const parsedSpans = spans.map(span => {
+    if (!isRecord(span)) throw new Error('Unrecognized quiet span.')
+    const spanStartFrame = asSafeInt(span.startFrame, 'Unrecognized quiet span.', 0)
+    const spanEndFrame = asSafeInt(span.endFrame, 'Unrecognized quiet span.', 1)
+    if (spanEndFrame <= spanStartFrame) throw new Error('Unrecognized quiet span.')
+    const peak = asBoundedNumber(span.peak, 'Unrecognized quiet span.', 0, 1)
+    return { startFrame: spanStartFrame, endFrame: spanEndFrame, peak }
+  })
+  return {
+    algorithm: 'all-channels-quiet-v1',
+    sampleRate,
+    range: { startFrame, endFrame },
+    maximumAmplitude,
+    minimumDurationFrames,
+    spans: parsedSpans
+  }
+}
+
+export function parseTakeAudioChecksDraft(value: unknown): TakeAudioChecksDraft {
+  if (!isRecord(value)) throw new Error('Unrecognized audio checks report.')
+  const sourceFrames = asSafeInt((value as Record<string, unknown>).sourceFrameCount, 'Unrecognized audio checks report.', 1)
+  const options = parseAudioChecksOptions(value.options)
+  const measurements = parseAudioMeasurements(value.measurements)
+  const quietSpans = parseQuietSpanAnalysis(value.quietSpans)
+  if (measurements.sampleRate !== quietSpans.sampleRate) throw new Error('Audio checks sample-rate mismatch.')
+  if (measurements.range.startFrame !== options.rangeStartFrame || measurements.range.endFrame !== options.rangeEndFrame
+    || quietSpans.range.startFrame !== options.rangeStartFrame || quietSpans.range.endFrame !== options.rangeEndFrame) {
+    throw new Error('Audio checks range mismatch.')
+  }
+  if (quietSpans.maximumAmplitude !== options.quietMaximumAmplitude) throw new Error('Quiet-span threshold mismatch.')
+  if (options.rangeEndFrame > sourceFrames) throw new Error('Audio checks range exceeds source frames.')
+  return { sourceFrameCount: sourceFrames, options, measurements, quietSpans }
+}
+
+export function parseTakeAudioChecksReport(value: unknown): TakeAudioChecksReport {
+  if (!isRecord(value) || value.version !== 1 || typeof value.savedAt !== 'string'
+    || typeof value.sourceSha256 !== 'string' || !/^[0-9a-f]{64}$/.test(value.sourceSha256)) {
+    throw new Error('Unrecognized saved audio checks report.')
+  }
+  return { version: 1, savedAt: value.savedAt, sourceSha256: value.sourceSha256, ...parseTakeAudioChecksDraft(value) }
+}
 
 export function parseTakeRecord(value: unknown): TakeRecord {
   if (!isRecord(value) || value.version !== 1 || typeof value.id !== 'string' || !takeIdPattern.test(value.id)
@@ -783,7 +931,8 @@ export function parseTakeRecord(value: unknown): TakeRecord {
     throw new Error('Unrecognized take record.')
   }
   validateGenerationRequest(value.request)
-  return value as unknown as TakeRecord
+  const audioChecks = value.audioChecks == null ? null : parseTakeAudioChecksReport(value.audioChecks)
+  return { ...value, audioChecks } as TakeRecord
 }
 
 export const takeDisplayTitle = (take: Pick<TakeRecord, 'title' | 'request'>) => take.title || take.request.prompt.slice(0, 60)

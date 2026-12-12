@@ -6,7 +6,7 @@ import type { ComputerSummary } from './hardware'
 import type { DecomposerApi } from './decomposer'
 
 export interface TakeList { takes: TakeRecord[]; unreadable: number }
-export interface TakeAudio { bytes: Uint8Array; mimeType: string; info: AudioInfo }
+export interface TakeAudio { bytes: Uint8Array; mimeType: string; info: AudioInfo; sourceSha256: string }
 
 /** The complete surface the renderer can reach. Main validates every argument. */
 export interface SoundStudioBridge {
@@ -37,7 +37,8 @@ export interface SoundStudioBridge {
   onJobUpdate(listener: (job: JobState) => void): () => void
   listTakes(): Promise<Result<TakeList>>
   readTakeAudio(takeId: string): Promise<Result<TakeAudio>>
-  exportTake(takeId: string): Promise<Result<string | null>>
+  saveTakeAudioChecks(takeId: string, report: unknown): Promise<Result<TakeRecord>>
+  exportTake(takeId: string, options?: { includeAudioChecks?: boolean }): Promise<Result<string | null>>
   deleteTake(takeId: string): Promise<Result<boolean>>
 }
 
@@ -64,6 +65,7 @@ export const channels = {
   jobUpdate: 'generation:update',
   listTakes: 'takes:list',
   takeAudio: 'takes:audio',
+  takeChecksSave: 'takes:checks-save',
   exportTake: 'takes:export',
   deleteTake: 'takes:delete'
 } as const

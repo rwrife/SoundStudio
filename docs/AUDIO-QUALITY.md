@@ -1,0 +1,94 @@
+# Audio diagnostics foundation
+
+This document describes the read-only WAV decoder and PCM measurement
+functions in `src/shared/audioDecoder.ts` and `src/shared/audioMeasurements.ts`.
+The generated-take preview can run these measurements on demand for WAV takes.
+
+## WAV decoding
+
+`decodeWav` accepts RIFF/WAVE files with interleaved integer PCM at 8, 16, 24,
+or 32 bits per sample, or IEEE float at 32 or 64 bits per sample. It returns
+one normalized `Float32Array` per channel and rejects malformed chunks,
+unsupported encodings, incomplete frames, non-finite float samples, and samples
+outside `[-1, 1]`. It reads the supplied bytes only; it does not edit or write
+audio. Decoded channel buffers are limited to 512 MiB total. Other containers
+and WAVE_FORMAT_EXTENSIBLE are not supported by this decoder.
+
+## Input and ranges
+
+Both algorithms accept decoded, normalized `Float32Array` PCM with one to eight
+equal-length channels. Samples must be finite and in `[-1, 1]`; the sample rate
+must be a positive integer. An analyzed range is expressed in frames as
+`[startFrame, endFrame)`: the start is included and the end is excluded. A
+frame's time in seconds is its frame index divided by the sample rate.
+
+The functions inspect only the requested range and never modify the source.
+They reject invalid samples encountered in that range. The in-app report
+analyzes the full decoded WAV take by default. Users may enter an explicit
+half-open frame range for a loop; the range is applied consistently to
+measurements, quiet spans, navigation, and the seam audition. A blank end frame
+uses the file end. The report displays the selected range and source frame count
+and does not assign pass/fail results or use heuristic warnings.
+For each channel, the report can move playback to the largest internal sample
+step so it can be heard in context. Boundary controls also seek to the first
+measured frame or up to 0.25 seconds before the last measured frame. Playback
+remains under the user's control. The report can also play a one-shot excerpt
+of up to 250 ms from the range's tail followed by up to 250 ms from its head.
+The visible frame ranges mark the boundary between those samples. This is an
+audition aid, not a loop-quality verdict; when a custom range is selected, the
+excerpt uses that range's boundary.
+
+## Per-channel measurements: `normalized-pcm-v2`
+
+`measureAudio` returns one result per input channel:
+
+| Field | Definition | Units |
+|---|---|---|
+| `samplePeak` | Largest absolute sample value in the range. | Normalized linear amplitude |
+| `rms` | Square root of the mean squared samples in the range. | Normalized linear amplitude |
+| `dcOffset` | Mean signed sample value in the range. | Normalized linear amplitude |
+| `fullScaleSamples` | Number of samples exactly equal to `-1` or `+1`. | Samples |
+| `boundaryStep` | First sample minus last sample in the range. | Signed normalized linear amplitude |
+| `maximumAdjacentStep` | Largest absolute difference between neighboring samples within the range. | Normalized linear amplitude |
+| `maximumAdjacentStepFrame` | Frame index of the later sample in that largest internal step; `null` for a one-frame range. | Frames |
+
+`boundaryStep` compares the two endpoint samples; it is not a perceptual loop
+seam score. `maximumAdjacentStep` describes the largest internal sample change
+and is reported separately so a zero endpoint difference cannot hide a larger
+internal transition. Neither measurement establishes that a loop will sound
+seamless or defective.
+
+`samplePeak` is not true peak, and `rms` is not integrated loudness (LUFS).
+Exact full-scale samples are counted as observations, not classified as
+clipping. The algorithms do not set quality thresholds or produce warning
+scores.
+
+## Thresholded quiet spans: `all-channels-quiet-v1`
+
+`findQuietSpans` returns contiguous spans only while every channel's absolute
+sample value is at or below the caller-provided `maximumAmplitude`. A span must
+contain at least the caller-provided `minimumDurationMs`; that duration is
+rounded up to a whole number of frames. Span boundaries are half-open frame
+ranges, and each result's `peak` is the highest absolute sample across all
+channels in the span.
+
+The threshold and duration are part of the result, along with the analyzed
+range and sample rate. Quiet spans are measurements under those explicit
+options, not a judgment that silence, pauses, or quiet ambience are defects.
+The WAV report defaults to a maximum linear amplitude of 0.001 and a minimum
+duration of 100 ms; both options can be changed before running checks. It
+shows the effective duration rounded up to frames, paginates matching spans,
+and can seek to each span's first frame without starting playback.
+
+## Not implemented
+
+The in-app report is available only for generated WAV takes; FLAC,
+WAVE_FORMAT_EXTENSIBLE, and non-WAV audio are not decoded by this path. Saved
+reports are associated with the take's SHA-256 source hash and explicit options
+(range, quiet threshold, quiet minimum duration). Export includes a saved report
+only when explicitly selected by the user; otherwise provenance contains no
+audio-check report. Saving checks rejects audio that changed after it was read;
+loading or exporting a report rejects a source hash mismatch. Export writes the
+same byte snapshot that was checked against the report. The selected range is used for analysis only; it does not
+change the take's playback loop setting. The functions do not measure true peak
+or integrated loudness and do not determine artistic or perceptual quality.

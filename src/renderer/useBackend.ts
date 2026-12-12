@@ -278,9 +278,16 @@ export function useBackend() {
     await unwrap(bridge.cancelGeneration(jobId))
   }, [bridge])
 
-  const exportTake = useCallback(async (takeId: string) => {
+  const saveTakeAudioChecks = useCallback(async (takeId: string, report: unknown) => {
+    if (!bridge) throw new Error('Saving audio checks needs the desktop app.')
+    const updated = await unwrap(bridge.saveTakeAudioChecks(takeId, report))
+    setTakes(current => current.map(take => take.id === updated.id ? updated : take))
+    return updated
+  }, [bridge])
+
+  const exportTake = useCallback(async (takeId: string, options?: { includeAudioChecks?: boolean }) => {
     if (!bridge) throw new Error('Export needs the desktop app.')
-    return unwrap(bridge.exportTake(takeId))
+    return unwrap(bridge.exportTake(takeId, options))
   }, [bridge])
 
   const deleteTake = useCallback(async (takeId: string) => {
@@ -297,7 +304,7 @@ export function useBackend() {
     refreshLauncher: () => bridge ? launcherAction(() => bridge.getLauncher()) : Promise.resolve(),
     chooseComfyFolder: () => bridge ? launcherAction(() => bridge.chooseComfyFolder()) : Promise.resolve(),
     showComfyLog: async () => { if (bridge) { const result = await bridge.showComfyLog(); setLauncherError(result.ok ? '' : result.error) } },
-    connect, disconnect, recheck: () => check(settings.endpoint), chooseModel, recommendModel, configureCloud, start, cancel, exportTake, deleteTake, refreshTakes
+    connect, disconnect, recheck: () => check(settings.endpoint), chooseModel, recommendModel, configureCloud, start, cancel, saveTakeAudioChecks, exportTake, deleteTake, refreshTakes
   }
 }
 
