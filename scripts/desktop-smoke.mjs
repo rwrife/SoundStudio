@@ -38,6 +38,7 @@ async function launch() {
   })
   app = instance
   const page = await instance.firstWindow()
+  page.setDefaultTimeout(30_000)
   page.on('pageerror', error => errors.push(error.message))
   page.on('console', message => { if (message.type() === 'error') errors.push(message.text()) })
   await page.getByRole('tab', { name: 'Effects', exact: true }).waitFor()
