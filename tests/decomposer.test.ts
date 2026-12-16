@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
-import { mkdtemp, mkdir, readFile, readdir, rm, writeFile } from 'node:fs/promises'
+import fs, { mkdtemp, mkdir, readFile, readdir, rm, writeFile } from 'node:fs/promises'
+import { syncBuiltinESMExports } from 'node:module'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { randomUUID } from 'node:crypto'
@@ -121,7 +122,7 @@ test('timestamp exports round across minute boundaries and keep valid cue separa
   assert.match(lyricExport(review, 'lrc'), /^\[01:00.00\]/)
   assert.equal(lyricExport(review, 'srt'), '1\n00:00:59,999 --> 00:01:01,000\nFirst\nSecond\n')
 })
-test('durable store preserves sources, raw results, corrections and non-overwriting exports', async () => {
+test('durable store preserves sources, raw results, corrections and non-overwriting exports', async t => {
   const root = await mkdtemp(join(tmpdir(), 'decomposer-store-'))
   const runtime = new ContractRuntime(join(root, 'runtime'), root)
   const store = new AnalysisStore(join(root, 'data'), runtime)
@@ -134,8 +135,35 @@ test('durable store preserves sources, raw results, corrections and non-overwrit
     assert.equal(asset.name, 'song.wav')
     assert.doesNotMatch(JSON.stringify(asset), /original\.wav|C:\\/)
     const job = await store.start({ assetId: asset.id, title: 'Source study', options: { ...defaultOptions, end: 1 } })
-    await eventually(() => store.snapshot().jobs[0].state === 'completed')
+    const jobPath = join(root, 'data', 'analyses', job.id, 'job.json')
+    let releaseCommit!: () => void
+    const commitGate = new Promise<void>(resolve => { releaseCommit = resolve })
+    const rename = fs.rename
+    let committing = false
+    // Hold the final rename so the test observes the job before the save completes.
+    const gateRename: typeof rename = async (from, to) => {
+      if (to === jobPath && JSON.parse(await readFile(from, 'utf8')).job.state === 'completed') {
+        committing = true
+        await commitGate
+      }
+      await rename(from, to)
+    }
+    const mockedRename = t.mock.method(fs, 'rename', gateRename)
+    syncBuiltinESMExports()
+    try {
+      await eventually(() => committing)
+      const pending = store.snapshot().jobs[0]
+      assert.equal(pending.state, 'running')
+      assert.equal(pending.reviewed, null)
+      await assert.rejects(store.cancel(job.id), /no longer cancellable/)
+    } finally {
+      releaseCommit()
+      mockedRename.mock.restore()
+      syncBuiltinESMExports()
+      await eventually(() => !store.isWorking())
+    }
     const completed = store.snapshot().jobs[0]
+    assert.equal(completed.state, 'completed')
     assert.equal(completed.raw?.descriptions.length, 0)
     const reviewed = { ...completed.reviewed!, tempo: 120, lyrics: [{ start: 0.1, end: 0.9, text: 'User correction' }] }
     await store.saveReview({ id: job.id, revision: 0, reviewed })
@@ -220,9 +248,6 @@ test('legacy saved analyses retain their original caption selection and raw evid
     const asset = await store.importFile(source)
     const job = await store.start({ assetId: asset.id, title: 'Legacy', options: { ...defaultOptions, end: 1 } })
     await eventually(() => store.snapshot().jobs[0].state === 'completed')
-    // Completion is visible in memory before the final atomic save finishes.
-    // Wait for the writer before replacing its record with the legacy fixture.
-    await eventually(() => !store.isWorking())
     const path = join(root, 'data', 'analyses', job.id, 'job.json')
     const record = JSON.parse(await readFile(path, 'utf8'))
     record.version = 1

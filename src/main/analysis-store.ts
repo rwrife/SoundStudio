@@ -108,7 +108,7 @@ export class AnalysisStore {
   readonly assets = new Map<string, AssetRecord>()
   readonly jobs = new Map<string, JobRecord>()
   private errors: string[] = []
-  private active?: { id: string; abort: AbortController }
+  private active?: { id: string; abort: AbortController; committing: boolean }
   private importing = false
   private closing = false
   private writes = new Set<string>()
@@ -195,8 +195,9 @@ export class AnalysisStore {
   async cancel(id: string) {
     const record = this.jobs.get(idSchema.parse(id))
     if (!record) throw new Error('Analysis not found.')
-    if (!['queued', 'running'].includes(record.job.state)) throw new Error('This analysis is no longer cancellable.')
-    if (this.active?.id === id) this.active.abort.abort()
+    const active = this.active?.id === id ? this.active : undefined
+    if (active?.committing || !['queued', 'running'].includes(record.job.state)) throw new Error('This analysis is no longer cancellable.')
+    active?.abort.abort()
     record.job.state = 'cancelled'
     record.job.stage = 'Cancelled; partial outputs are not published'
     await this.saveJob(record)
@@ -209,7 +210,8 @@ export class AnalysisStore {
     if (!record) return
     const { job } = record
     const abort = new AbortController()
-    this.active = { id: job.id, abort }
+    const active = { id: job.id, abort, committing: false }
+    this.active = active
     try {
       job.state = 'running'
       job.stage = 'Checking source integrity and local models'
@@ -242,12 +244,14 @@ export class AnalysisStore {
       if (abort.signal.aborted) throw new Error('Cancelled')
       await writeFile(join(this.jobDir(job.id), 'raw.json'), JSON.stringify(raw), { flag: 'wx' })
       if (abort.signal.aborted) throw new Error('Cancelled')
-      job.raw = raw
-      job.reviewed = reviewSchema.strip().parse(raw)
-      job.state = 'completed'
-      job.progress = 1
-      job.stage = 'Completed; estimates need review'
-      await this.saveJob(record)
+      active.committing = true
+      job.stage = 'Saving analysis results'
+      const completed: JobRecord = {
+        ...record,
+        job: { ...job, raw, reviewed: reviewSchema.strip().parse(raw), state: 'completed', progress: 1, stage: 'Completed; estimates need review' }
+      }
+      await this.saveJob(completed)
+      this.jobs.set(job.id, completed)
     } catch (error) {
       job.raw = null
       job.reviewed = null
