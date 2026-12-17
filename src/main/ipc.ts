@@ -56,6 +56,12 @@ export function registerIpc({ cloud, takes, generation, launcher, downloader, wi
   handle(channels.listJobs, async () => generation.list())
   handle(channels.listTakes, async () => takes.list())
   handle(channels.takeAudio, async (_window, id) => takes.audio(uuidLike(id)))
-  handle(channels.exportTake, async (current, id) => takes.export(uuidLike(id), current))
+  handle(channels.takeChecksSave, async (_window, id, report) => takes.saveAudioChecks(uuidLike(id), report))
+  handle(channels.exportTake, async (current, id, options) => {
+    const includeAudioChecks = typeof (options as { includeAudioChecks?: unknown } | null)?.includeAudioChecks === 'boolean'
+      ? Boolean((options as { includeAudioChecks: unknown }).includeAudioChecks)
+      : false
+    return takes.export(uuidLike(id), current, { includeAudioChecks })
+  })
   handle(channels.deleteTake, async (current, id) => takes.delete(uuidLike(id), current))
 }
