@@ -2,13 +2,23 @@ import { useEffect, useRef, useState } from 'react'
 import { Activity, AlertTriangle, AudioLines, Pause, Play, SkipBack } from 'lucide-react'
 import { describeAudio, formatTime, type AudioInfo } from '../shared/audio'
 import { decodeWav } from '../shared/audioDecoder'
-import { createLoopSeamPreview, findQuietSpans, measureAudio, type AudioMeasurements, type LoopSeamPreview, type QuietSpanAnalysis } from '../shared/audioMeasurements'
+import { createLoopSeamPreview, describeLoopSeam, findQuietSpans, measureAudio, type AudioMeasurements, type LoopSeamPreview, type QuietSpanAnalysis } from '../shared/audioMeasurements'
 import { takeDisplayTitle, type TakeRecord } from '../shared/generation'
 
 const barCount = 120
 const quietSpansPerPage = 20
 
-type Loaded = { url: string; info: AudioInfo; peaks: number[] | null; silent: boolean; decodeError: string }
+type Loaded = { blob: Blob; url: string; info: AudioInfo; peaks: number[] | null; silent: boolean; decodeError: string }
+type SeamPlayback = { context: AudioContext; source?: AudioBufferSourceNode }
+
+function closeSeamPlayback({ context, source }: SeamPlayback) {
+  if (source) {
+    source.onended = null
+    source.stop()
+    source.disconnect()
+  }
+  void context.close()
+}
 
 /** Plays a stored take. The waveform and silence check come from decoding the actual file. */
 export function TakePlayer({ take, saveAudioChecks }: { take: TakeRecord; saveAudioChecks: (id: string, report: unknown) => Promise<TakeRecord> }) {
@@ -29,9 +39,9 @@ export function TakePlayer({ take, saveAudioChecks }: { take: TakeRecord; saveAu
   const [rangeEndFrame, setRangeEndFrame] = useState('')
   const [sourceFrameCount, setSourceFrameCount] = useState<number | null>(null)
   const [seamPreview, setSeamPreview] = useState<LoopSeamPreview | null>(null)
-  const [seamPlaying, setSeamPlaying] = useState(false)
+  const [seamState, setSeamState] = useState<'idle' | 'loading' | 'playing'>('idle')
   const [seamError, setSeamError] = useState('')
-  const seamPlaybackRef = useRef<{ context: AudioContext; source: AudioBufferSourceNode } | null>(null)
+  const seamPlaybackRef = useRef<SeamPlayback | null>(null)
 
   useEffect(() => {
     let cancelled = false
@@ -41,7 +51,7 @@ export function TakePlayer({ take, saveAudioChecks }: { take: TakeRecord; saveAu
     setQuietThreshold('0.001'); setQuietDuration('100')
     setMeasurements(null); setQuietSpans(null)
     setQuietPage(0); setCheckError(''); setChecking(false)
-    setSeamPreview(null); setSeamPlaying(false); setSeamError('')
+    setSeamPreview(null); setSeamState('idle'); setSeamError('')
     void (async () => {
       const result = await window.soundStudio?.readTakeAudio(take.id)
       if (cancelled || !result) return
@@ -58,7 +68,8 @@ export function TakePlayer({ take, saveAudioChecks }: { take: TakeRecord; saveAu
         } else setCheckError('The saved report no longer matches this audio. Run audio checks again.')
       }
       const { bytes, mimeType, info } = result.value
-      url = URL.createObjectURL(new Blob([bytes.slice().buffer as ArrayBuffer], { type: mimeType }))
+      const blob = new Blob([bytes.slice().buffer as ArrayBuffer], { type: mimeType })
+      url = URL.createObjectURL(blob)
       let peaks: number[] | null = null
       let silent = false
       let decodeError = ''
@@ -84,7 +95,7 @@ export function TakePlayer({ take, saveAudioChecks }: { take: TakeRecord; saveAu
         decodeError = `The waveform could not be drawn. ${decode instanceof Error ? decode.message : ''}`.trim()
       }
       if (cancelled) { URL.revokeObjectURL(url); return }
-      setLoaded({ url, info, peaks, silent, decodeError })
+      setLoaded({ blob, url, info, peaks, silent, decodeError })
     })()
     return () => {
       cancelled = true
@@ -92,10 +103,7 @@ export function TakePlayer({ take, saveAudioChecks }: { take: TakeRecord; saveAu
       const playback = seamPlaybackRef.current
       if (playback) {
         seamPlaybackRef.current = null
-        playback.source.onended = null
-        playback.source.stop()
-        playback.source.disconnect()
-        void playback.context.close()
+        closeSeamPlayback(playback)
       }
     }
   }, [take.id, take.audio.durationSeconds])
@@ -104,11 +112,13 @@ export function TakePlayer({ take, saveAudioChecks }: { take: TakeRecord; saveAu
     const audio = audioRef.current
     if (!audio) return
     if (audio.paused) {
+      stopSeamAudition()
       try { await audio.play() } catch (play) { setError(`Playback failed. ${play instanceof Error ? play.message : ''}`) }
     } else audio.pause()
   }
 
   async function runAudioChecks() {
+    stopSeamAudition()
     setChecking(true)
     setCheckError('')
     setMeasurements(null)
@@ -170,53 +180,50 @@ export function TakePlayer({ take, saveAudioChecks }: { take: TakeRecord; saveAu
   function stopSeamAudition() {
     const playback = seamPlaybackRef.current
     seamPlaybackRef.current = null
-    if (playback) {
-      playback.source.onended = null
-      playback.source.stop()
-      playback.source.disconnect()
-      void playback.context.close()
-    }
-    setSeamPlaying(false)
+    if (playback) closeSeamPlayback(playback)
+    setSeamState('idle')
   }
 
-  function auditionSeam() {
-    if (!seamPreview) return
-    stopSeamAudition()
+  async function auditionSeam() {
+    if (!loaded || !measurements || seamPlaybackRef.current) return
     setSeamError('')
     audioRef.current?.pause()
-    let context: AudioContext | null = null
-    let source: AudioBufferSourceNode | null = null
+    let playback: SeamPlayback | undefined
     try {
-      const audioContext = new AudioContext()
-      context = audioContext
-      const buffer = audioContext.createBuffer(seamPreview.channels.length, seamPreview.channels[0].length, seamPreview.sampleRate)
-      seamPreview.channels.forEach((channel, index) => buffer.getChannelData(index).set(channel))
-      const audioSource = audioContext.createBufferSource()
-      source = audioSource
-      audioSource.buffer = buffer
-      audioSource.connect(audioContext.destination)
-      const playback = { context: audioContext, source: audioSource }
-      audioSource.onended = () => {
-        if (seamPlaybackRef.current === playback) {
-          seamPlaybackRef.current = null
-          setSeamPlaying(false)
-        }
-        audioSource.disconnect()
-        void audioContext.close()
-      }
+      const context = new AudioContext()
+      playback = { context }
       seamPlaybackRef.current = playback
-      audioSource.start()
-      setSeamPlaying(true)
+      let preview = seamPreview
+      if (!preview) {
+        setSeamState('loading')
+        // A reopened report was checked against this immutable playback snapshot.
+        const bytes = await loaded.blob.arrayBuffer()
+        if (seamPlaybackRef.current !== playback) return
+        const decoded = decodeWav(new Uint8Array(bytes))
+        preview = createLoopSeamPreview(decoded.channels, decoded.sampleRate, measurements.range)
+        setSeamPreview(preview)
+      }
+      const buffer = context.createBuffer(preview.channels.length, preview.channels[0].length, preview.sampleRate)
+      preview.channels.forEach((channel, index) => buffer.getChannelData(index).set(channel))
+      const source = context.createBufferSource()
+      source.buffer = buffer
+      source.connect(context.destination)
+      source.start()
+      playback.source = source
+      source.onended = () => {
+        if (seamPlaybackRef.current === playback) stopSeamAudition()
+      }
+      setSeamState('playing')
     } catch (error) {
-      seamPlaybackRef.current = null
-      source?.disconnect()
-      if (context) void context.close()
+      if (playback && seamPlaybackRef.current !== playback) return
+      stopSeamAudition()
       setSeamError(error instanceof Error ? error.message : String(error))
     }
   }
 
   const total = duration ?? 0
   const progress = total > 0 ? Math.min(1, time / total) : 0
+  const seam = measurements && describeLoopSeam(measurements.sampleRate, measurements.range)
 
   return <section className="sound-canvas" aria-label="Audio preview">
     <div className="canvas-toolbar"><span><AudioLines size={14} /> {take.workspace === 'music' ? 'MUSIC PREVIEW' : 'WAVEFORM'}</span>
@@ -269,11 +276,12 @@ export function TakePlayer({ take, saveAudioChecks }: { take: TakeRecord; saveAu
           <button className="text-button" disabled={!loaded} onClick={() => seekToMeasurementFrame(Math.max(measurements.range.startFrame, measurements.range.endFrame - 1 - Math.floor(measurements.sampleRate / 4)))}>Seek before boundary end</button>
         </div>
         <p className="field-hint">The end control seeks up to 0.25 seconds before the last measured sample. These controls do not start playback or change the take's loop setting.</p>
-        {seamPreview && <section aria-label="Loop-range boundary audition">
-          <h4>Loop-range boundary audition / {seamPreview.algorithm}</h4>
-          <p className="field-hint">One-shot excerpt: tail frames {seamPreview.tailStartFrame}–{seamPreview.range.endFrame} (end exclusive) → loop-range boundary → head frames {seamPreview.range.startFrame}–{seamPreview.headEndFrame}. Up to 250 ms on each side; this is evidence to audition, not a seamless-loop verdict.</p>
-          <button className="text-button" aria-pressed={seamPlaying} onClick={() => seamPlaying ? stopSeamAudition() : auditionSeam()}>
-            {seamPlaying ? 'Stop seam audition' : 'Audition loop-range boundary'}
+        {seam && <section aria-label="Loop-range boundary audition">
+          <h4>Loop-range boundary audition / {seam.algorithm}</h4>
+          <p className="field-hint">One-shot excerpt: tail frames {seam.tailStartFrame}–{seam.range.endFrame} (end exclusive) → loop-range boundary → head frames {seam.range.startFrame}–{seam.headEndFrame}. Up to 250 ms on each side; this is evidence to audition, not a seamless-loop verdict.</p>
+          <button className="text-button" disabled={!loaded || seamState === 'loading'} aria-pressed={seamState === 'playing'}
+            onClick={() => seamState === 'playing' ? stopSeamAudition() : void auditionSeam()}>
+            {seamState === 'loading' ? 'Preparing seam audition...' : seamState === 'playing' ? 'Stop seam audition' : 'Audition loop-range boundary'}
           </button>
           {seamError && <p className="warning-text" role="alert">Seam audition could not play: {seamError}</p>}
         </section>}

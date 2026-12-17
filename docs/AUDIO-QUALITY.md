@@ -36,7 +36,8 @@ remains under the user's control. The report can also play a one-shot excerpt
 of up to 250 ms from the range's tail followed by up to 250 ms from its head.
 The visible frame ranges mark the boundary between those samples. This is an
 audition aid, not a loop-quality verdict; when a custom range is selected, the
-excerpt uses that range's boundary.
+excerpt uses that range's boundary. A reopened report can audition its saved
+range without rerunning checks, using the audio that matched its source hash.
 
 ## Per-channel measurements: `normalized-pcm-v2`
 

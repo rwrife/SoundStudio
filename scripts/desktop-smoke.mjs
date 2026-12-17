@@ -598,8 +598,18 @@ try {
   await report.waitFor()
   await musicTakes.filter({ hasText: 'musicgen-small' }).click()
   assert.equal(await report.count(), 0, 'A report from a different selected take is not displayed')
+  await page.getByLabel('Loop range start frame (inclusive)').fill('11025')
+  await page.getByLabel('Loop range end frame (exclusive; blank uses file end)').fill('33075')
   await page.getByRole('button', { name: 'Run audio checks' }).click()
   await report.waitFor()
+  await musicTakes.filter({ hasText: 'ACE-Step 1.5 Turbo' }).click()
+  await musicTakes.filter({ hasText: 'musicgen-small' }).click()
+  await page.getByRole('img', { name: /^Waveform of / }).waitFor()
+  await seam.waitFor({ timeout: 5000 })
+  assert.match(await seam.innerText(), /frames 22050–33075 .*loop-range boundary.*frames 11025–22050/)
+  await audition.click()
+  await seam.getByRole('button', { name: 'Stop seam audition' }).waitFor()
+  await audition.waitFor()
 
   // Export copies the validated audio and writes provenance beside it.
   const exportPath = join(exportDir, 'after-hours.wav')
@@ -623,7 +633,7 @@ try {
   const checkedProvenance = JSON.parse(await readFile(join(exportDir, 'after-hours.provenance.json'), 'utf8'))
   const originalExport = await readFile(exportPath)
   assert.equal(checkedProvenance.audioChecks.sourceSha256, createHash('sha256').update(originalExport).digest('hex'))
-  assert.equal(checkedProvenance.audioChecks.options.rangeStartFrame, 0)
+  assert.equal(checkedProvenance.audioChecks.options.rangeStartFrame, 11025)
 
   const currentTake = await page.evaluate(async () => {
     const result = await window.soundStudio.listTakes()

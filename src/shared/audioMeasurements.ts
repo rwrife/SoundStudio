@@ -43,14 +43,25 @@ export interface QuietSpanAnalysis {
   spans: QuietSpan[]
 }
 
-export interface LoopSeamPreview {
+interface LoopSeamExcerpt {
   algorithm: 'loop-seam-excerpt-v1'
   sampleRate: number
   range: AudioMeasurementRange
   tailStartFrame: number
   boundaryOffsetFrames: number
   headEndFrame: number
+}
+
+export interface LoopSeamPreview extends LoopSeamExcerpt {
   channels: Float32Array[]
+}
+
+export function describeLoopSeam(sampleRate: number, { startFrame, endFrame }: AudioMeasurementRange): LoopSeamExcerpt {
+  const framesPerSide = Math.min(Math.max(1, Math.floor(sampleRate / 4)), endFrame - startFrame)
+  return {
+    algorithm: 'loop-seam-excerpt-v1', sampleRate, range: { startFrame, endFrame },
+    tailStartFrame: endFrame - framesPerSide, boundaryOffsetFrames: framesPerSide, headEndFrame: startFrame + framesPerSide
+  }
 }
 
 /** Copies up to 250 ms from each side of a measured range's boundary, in playback order. */
@@ -68,9 +79,8 @@ export function createLoopSeamPreview(
     throw new Error('Measurement range must contain audio frames within the source.')
   }
 
-  const framesPerSide = Math.min(Math.max(1, Math.floor(sampleRate / 4)), endFrame - startFrame)
-  const tailStartFrame = endFrame - framesPerSide
-  const headEndFrame = startFrame + framesPerSide
+  const excerpt = describeLoopSeam(sampleRate, range)
+  const { tailStartFrame, headEndFrame, boundaryOffsetFrames: framesPerSide } = excerpt
   const previewChannels = channels.map((channel) => {
     const preview = new Float32Array(framesPerSide * 2)
     for (let frame = tailStartFrame; frame < endFrame; frame += 1) {
@@ -86,10 +96,7 @@ export function createLoopSeamPreview(
     return preview
   })
 
-  return {
-    algorithm: 'loop-seam-excerpt-v1', sampleRate, range: { startFrame, endFrame },
-    tailStartFrame, boundaryOffsetFrames: framesPerSide, headEndFrame, channels: previewChannels
-  }
+  return { ...excerpt, channels: previewChannels }
 }
 
 /** Finds contiguous ranges where every channel stays at or below an explicit amplitude threshold. */
