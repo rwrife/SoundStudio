@@ -252,6 +252,8 @@ npm run test:desktop
 
 Hardware and settings regression coverage includes invalid/missing memory, CPU-only and unified-memory reports, separate GPU budgets, free-versus-total thresholds, requirement labels and task-scoped recommendation resets. The desktop smoke also checks measured host details, browser-only hardware unavailability, collapsed saved-custom settings, cloud-consent preservation and file correction without expanding Advanced.
 
+The smoke test checks the Task dropdown and its resulting model options on all platforms. It uses keyboard selection on Windows and Linux and selects the option directly on macOS to avoid automating the native menu.
+
 `npm run test:desktop` builds and launches the real Electron app with an isolated temporary profile. It runs against `scripts/mock-comfyui.mjs`, a test fixture that speaks the ComfyUI HTTP and WebSocket API and returns a synthesized test tone. The smoke test covers:
 
 - Connection policy, the first-run check and the readiness checks.

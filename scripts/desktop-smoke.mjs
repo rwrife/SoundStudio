@@ -209,18 +209,23 @@ try {
   }
   assert.equal(await models.getByRole('radio', { name: /^Stable Audio Open 1\.0 \(recommended\)/ }).isChecked(), true)
   assert.equal(await models.getByRole('checkbox', { name: /Allow cloud partner models/ }).isDisabled(), true)
-  console.log('Desktop smoke: focusing task dropdown.')
-  await models.getByRole('combobox', { name: 'Task', exact: true }).focus()
-  console.log('Desktop smoke: pressing ArrowDown on task dropdown.')
-  await page.keyboard.press('ArrowDown')
-  console.log('Desktop smoke: pressing Enter on task dropdown.')
-  await page.keyboard.press('Enter')
+  const taskDropdown = models.getByRole('combobox', { name: 'Task', exact: true })
+  if (process.platform === 'darwin') {
+    // Avoid the native menu: the macOS runner stopped responding after the synthetic key sequence.
+    console.log('Desktop smoke: selecting Music without the native task menu on macOS.')
+    await taskDropdown.selectOption('music')
+  } else {
+    console.log('Desktop smoke: selecting Music with the keyboard.')
+    await taskDropdown.focus()
+    await page.keyboard.press('ArrowDown')
+    await page.keyboard.press('Enter')
+  }
   console.log('Desktop smoke: verifying task dropdown selection.')
-  assert.equal(await models.getByRole('combobox', { name: 'Task', exact: true }).inputValue(), 'music', 'Task dropdown supports keyboard selection')
+  assert.equal(await taskDropdown.inputValue(), 'music', 'Task dropdown switches to Music')
   assert.equal(await models.getByRole('radio', { name: /^ACE-Step 1\.5 Turbo/ }).isChecked(), true)
   assert.equal(await models.getByRole('radio', { name: /^ACE-Step v1 3\.5B/ }).count(), 1)
   assert.equal(await models.getByRole('radio', { name: /^Mirelo/ }).count(), 0, 'Effects-only cloud models are not offered for music')
-  assert.deepEqual(await models.getByRole('combobox', { name: 'Task', exact: true }).locator('option').allTextContents(), ['Effects', 'Music', 'Decomposer'], 'Generation and analysis tasks share the settings dropdown')
+  assert.deepEqual(await taskDropdown.locator('option').allTextContents(), ['Effects', 'Music', 'Decomposer'], 'Generation and analysis tasks share the settings dropdown')
   await models.getByRole('radio', { name: /^ACE-Step v1 3\.5B/ }).check()
   await page.keyboard.press('Escape')
   models = await openModels(page, { advanced: false })
@@ -649,6 +654,9 @@ try {
     assert.equal(await reachable(mock.endpoint), true, 'A ComfyUI started elsewhere is never stopped')
   }  assert.deepEqual(errors, [], 'No renderer errors or CSP violations')
   console.log(`Desktop smoke passed against a mock ComfyUI (${mock.prompts.length} prompts): connection policy, ${fakeComfy ? 'starting and stopping a ComfyUI install, ' : ''}local, failed, cancelled, ${encryptionAvailable ? 'encrypted cloud opt-in jobs' : 'cloud storage refusal (no OS encryption)'} and custom-workflow jobs, playback, export with provenance, library delete, Decomposer planning and handoff, relaunch persistence, corrupt-storage handling and minimum window size.`)
+} catch (error) {
+  console.error('Desktop smoke failed before cleanup:', error)
+  throw error
 } finally {
   if (app) await app.close()
   await mock.close()
