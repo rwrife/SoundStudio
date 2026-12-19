@@ -190,7 +190,7 @@ Decomposer's **Analysis library** reopens imported sources and completed/failed 
 
 The renderer receives UUID asset/job IDs, not source filesystem paths. Media URLs resolve only registered reference/stem files. Reads and exports verify stored hashes. Removing the external original after import is safe because the library keeps its copy; deleting or replacing internal library files produces an actionable error. Reimport or rerun rather than rewriting the original record.
 
-Application shutdown cancels running work. On restart, queued/running records become interrupted failures, not successful analyses. Partial artifacts are retained but are not served or exported. Corrupt/unsupported manifests are reported and preserved. Back up these directories before manual recovery; do not delete the whole application profile to fix one record.
+An analysis becomes reviewable only after its result is saved. Cancellation is available until the final save starts. Application shutdown cancels work that has not reached that point. On restart, queued/running records become interrupted failures, not successful analyses. Partial artifacts are retained but are not served or exported. Corrupt/unsupported manifests are reported and preserved. Back up these directories before manual recovery; do not delete the whole application profile to fix one record.
 
 ## Drafts and Music handoff
 
