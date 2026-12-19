@@ -32,15 +32,20 @@ let app
 async function launch() {
   const instance = await electron.launch({
     ...(executablePath ? { executablePath: resolve(executablePath) } : {}),
-    args: [...(executablePath ? [] : [resolve('out/main/index.js')]), `--user-data-dir=${userData}`],
+    args: [executablePath ? '--enable-logging=stderr' : resolve('out/main/index.js'), `--user-data-dir=${userData}`],
     env: environment,
     timeout: 60_000
   })
   app = instance
+  if (executablePath) instance.process().stderr?.on('data', chunk => process.stderr.write(chunk))
   const page = await instance.firstWindow()
   page.setDefaultTimeout(30_000)
-  page.on('pageerror', error => errors.push(error.message))
-  page.on('console', message => { if (message.type() === 'error') errors.push(message.text()) })
+  const rendererError = message => {
+    errors.push(message)
+    if (executablePath) console.error('Packaged renderer:', message)
+  }
+  page.on('pageerror', error => rendererError(error.message))
+  page.on('console', message => { if (message.type() === 'error') rendererError(message.text()) })
   await page.getByRole('tab', { name: 'Effects', exact: true }).waitFor()
   return page
 }
