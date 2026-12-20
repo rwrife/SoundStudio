@@ -6,6 +6,7 @@ import { join, resolve } from 'node:path'
 import { _electron as electron } from 'playwright'
 import { createFakeComfyInstall, freePort, reachable } from './fake-comfyui-install.mjs'
 import { startMockComfyUI } from './mock-comfyui.mjs'
+import { closeApp, describeStartup, platformArgs } from './smoke-electron.mjs'
 
 const executableIndex = process.argv.indexOf('--executable')
 const executablePath = executableIndex === -1 ? undefined : process.argv[executableIndex + 1]
@@ -32,7 +33,7 @@ let app
 async function launch() {
   const instance = await electron.launch({
     ...(executablePath ? { executablePath: resolve(executablePath) } : {}),
-    args: [executablePath ? '--enable-logging=stderr' : resolve('out/main/index.js'), `--user-data-dir=${userData}`],
+    args: [executablePath ? '--enable-logging=stderr' : resolve('out/main/index.js'), `--user-data-dir=${userData}`, ...platformArgs],
     env: environment,
     timeout: 60_000
   })
@@ -46,7 +47,12 @@ async function launch() {
   }
   page.on('pageerror', error => rendererError(error.message))
   page.on('console', message => { if (message.type() === 'error') rendererError(message.text()) })
-  await page.getByRole('tab', { name: 'Effects', exact: true }).waitFor()
+  try {
+    await page.getByRole('tab', { name: 'Effects', exact: true }).waitFor()
+  } catch (error) {
+    await describeStartup(instance, page)
+    throw error
+  }
   return page
 }
 
@@ -663,7 +669,7 @@ try {
   console.error('Desktop smoke failed before cleanup:', error)
   throw error
 } finally {
-  if (app) await app.close()
+  if (app) await closeApp(app)
   await mock.close()
   await rm(userData, { recursive: true, force: true, maxRetries: 5, retryDelay: 500 })
   await rm(exportDir, { recursive: true, force: true, maxRetries: 5, retryDelay: 500 })

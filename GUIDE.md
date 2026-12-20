@@ -254,6 +254,8 @@ Hardware and settings regression coverage includes invalid/missing memory, CPU-o
 
 The smoke test checks the Task dropdown and its resulting model options on all platforms. It uses keyboard selection on Windows and Linux and selects the option directly on macOS to avoid automating the native menu.
 
+On macOS both smoke checks start the app with `--use-mock-keychain`. Without it, a source run and a packaged run, which are signed differently, share the real login keychain, and macOS can block the packaged app behind an unseen keychain prompt. The test keychain still lets the encrypted cloud-key checks run. If the window never shows the app, the checks print the page and window state. They also force-quit an app that does not close within 15 seconds.
+
 `npm run test:desktop` builds and launches the real Electron app with an isolated temporary profile. It runs against `scripts/mock-comfyui.mjs`, a test fixture that speaks the ComfyUI HTTP and WebSocket API and returns a synthesized test tone. The smoke test covers:
 
 - Connection policy, the first-run check and the readiness checks.

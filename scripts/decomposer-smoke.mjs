@@ -4,6 +4,7 @@ import { access, cp, mkdtemp, mkdir, readFile, readdir, rm, writeFile } from 'no
 import { tmpdir } from 'node:os'
 import { join, resolve } from 'node:path'
 import { _electron as electron } from 'playwright'
+import { closeApp, describeStartup, platformArgs } from './smoke-electron.mjs'
 
 const userData = await mkdtemp(join(tmpdir(), 'sound-studio-smoke-'))
 const fixtures = await mkdtemp(join(tmpdir(), 'sound-studio-audio-'))
@@ -42,7 +43,7 @@ function fixtureWav() {
 async function launch() {
   app = await electron.launch({
     ...(executablePath ? { executablePath: resolve(executablePath) } : {}),
-    args: [...(executablePath ? [] : [resolve('out', 'main', 'index.js')]), `--user-data-dir=${userData}`],
+    args: [...(executablePath ? [] : [resolve('out', 'main', 'index.js')]), `--user-data-dir=${userData}`, ...platformArgs],
     env: environment, timeout: 60000
   })
   if (executablePath) {
@@ -57,7 +58,12 @@ async function launch() {
   page.on('pageerror', error => errors.push(error.message))
   page.on('console', message => { if (message.type() === 'error') diagnostics.push(message.text()) })
   app.process().stderr.on('data', data => diagnostics.push(String(data)))
-  await page.getByRole('tab', { name: 'Effects', exact: true }).waitFor()
+  try {
+    await page.getByRole('tab', { name: 'Effects', exact: true }).waitFor()
+  } catch (error) {
+    await describeStartup(app, page)
+    throw error
+  }
   await page.waitForFunction(() => localStorage.getItem('sound-studio.backend.v1'))
   await page.evaluate(() => {
     const backend = JSON.parse(localStorage.getItem('sound-studio.backend.v1'))
@@ -335,7 +341,7 @@ try {
   console.error(diagnostics.slice(-20).join('\n'))
   throw error
 } finally {
-  if (app) await app.close()
+  if (app) await closeApp(app)
   await rm(userData, { recursive: true, force: true, maxRetries: 5, retryDelay: 500 })
   await rm(fixtures, { recursive: true, force: true, maxRetries: 5, retryDelay: 500 })
 }
