@@ -252,6 +252,10 @@ npm run test:desktop
 
 Hardware and settings regression coverage includes invalid/missing memory, CPU-only and unified-memory reports, separate GPU budgets, free-versus-total thresholds, requirement labels and task-scoped recommendation resets. The desktop smoke also checks measured host details, browser-only hardware unavailability, collapsed saved-custom settings, cloud-consent preservation and file correction without expanding Advanced.
 
+The smoke test checks the Task dropdown and its resulting model options on all platforms. It uses keyboard selection on Windows and Linux and selects the option directly on macOS to avoid automating the native menu.
+
+On macOS both smoke checks start the app with `--use-mock-keychain`. Without it, a source run and a packaged run, which are signed differently, share the real login keychain, and macOS can block the packaged app behind an unseen keychain prompt. The test keychain still lets the encrypted cloud-key checks run. If the window never shows the app, the checks print the page and window state. They also force-quit an app that does not close within 15 seconds.
+
 `npm run test:desktop` builds and launches the real Electron app with an isolated temporary profile. It runs against `scripts/mock-comfyui.mjs`, a test fixture that speaks the ComfyUI HTTP and WebSocket API and returns a synthesized test tone. The smoke test covers:
 
 - Connection policy, the first-run check and the readiness checks.
@@ -262,6 +266,8 @@ Hardware and settings regression coverage includes invalid/missing memory, CPU-o
 - Decomposer/generation navigation, isolated settings and explicit append/replace handoff without truncation.
 - Playback, export with provenance and library delete.
 - Relaunch persistence, corrupt storage and the minimum window size.
+
+When operating-system encryption is available, the generation smoke checks encrypted key storage and opt-in cloud generation against the mock. Without an OS keyring (such as on headless Linux), it checks that key storage is refused and cloud generation stays disabled, then continues the local generation and library checks. It does not enable a plaintext secret-storage fallback.
 
 The same command also runs `scripts/decomposer-smoke.mjs`. With the explicitly acquired core runtime in `.runtime`, it exercises real decoding/DSP, playback, corrections, exports, cancellation and missing models. Without that runtime it reports the unrun DSP scenario, rather than claiming success. See the [Decomposer validation instructions](docs/DECOMPOSER.md#development-and-validation).
 

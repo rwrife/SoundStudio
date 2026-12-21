@@ -76,26 +76,47 @@ jobs:
         with:
           python-version: '3.13'
       - run: npm test
+      - name: Build desktop smoke tests
+        run: npm run build
+        timeout-minutes: 10
       - name: Check desktop on Linux
         if: runner.os == 'Linux'
-        run: xvfb-run --auto-servernum npm run test:desktop
+        run: xvfb-run --auto-servernum node scripts/desktop-smoke.mjs
+        timeout-minutes: 10
       - name: Check desktop on Windows and macOS
         if: runner.os != 'Linux'
-        run: npm run test:desktop
+        run: node scripts/desktop-smoke.mjs
+        timeout-minutes: 10
+      - name: Check Decomposer on Linux
+        if: runner.os == 'Linux'
+        run: xvfb-run --auto-servernum node scripts/decomposer-smoke.mjs
+        timeout-minutes: 10
+      - name: Check Decomposer on Windows and macOS
+        if: runner.os != 'Linux'
+        run: node scripts/decomposer-smoke.mjs
+        timeout-minutes: 10
       - name: Package application
         run: npm run package -- --${{ matrix.platform }} --${{ matrix.arch }}
-      - name: Check packaged application on Linux
+      - name: Check packaged generation on Linux
         if: runner.os == 'Linux'
         shell: bash
-        run: |
-          xvfb-run --auto-servernum node scripts/desktop-smoke.mjs --executable "$PACKAGED_EXECUTABLE"
-          xvfb-run --auto-servernum node scripts/decomposer-smoke.mjs --executable "$PACKAGED_EXECUTABLE"
-      - name: Check packaged application on Windows and macOS
+        timeout-minutes: 10
+        run: xvfb-run --auto-servernum node scripts/desktop-smoke.mjs --executable "$PACKAGED_EXECUTABLE"
+      - name: Check packaged generation on Windows and macOS
         if: runner.os != 'Linux'
         shell: bash
-        run: |
-          node scripts/desktop-smoke.mjs --executable "$PACKAGED_EXECUTABLE"
-          node scripts/decomposer-smoke.mjs --executable "$PACKAGED_EXECUTABLE"
+        timeout-minutes: 10
+        run: node scripts/desktop-smoke.mjs --executable "$PACKAGED_EXECUTABLE"
+      - name: Check packaged Decomposer on Linux
+        if: runner.os == 'Linux'
+        shell: bash
+        timeout-minutes: 10
+        run: xvfb-run --auto-servernum node scripts/decomposer-smoke.mjs --executable "$PACKAGED_EXECUTABLE"
+      - name: Check packaged Decomposer on Windows and macOS
+        if: runner.os != 'Linux'
+        shell: bash
+        timeout-minutes: 10
+        run: node scripts/decomposer-smoke.mjs --executable "$PACKAGED_EXECUTABLE"
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
           name: sound-studio-${{ matrix.platform }}-${{ matrix.arch }}
