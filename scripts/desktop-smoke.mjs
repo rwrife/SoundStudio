@@ -7,6 +7,7 @@ import { join, resolve } from 'node:path'
 import { _electron as electron } from 'playwright'
 import { createFakeComfyInstall, freePort, reachable } from './fake-comfyui-install.mjs'
 import { startMockComfyUI } from './mock-comfyui.mjs'
+import { closeApp, describeStartup, platformArgs } from './smoke-electron.mjs'
 
 const executableIndex = process.argv.indexOf('--executable')
 const executablePath = executableIndex === -1 ? undefined : process.argv[executableIndex + 1]
@@ -33,15 +34,26 @@ let app
 async function launch() {
   const instance = await electron.launch({
     ...(executablePath ? { executablePath: resolve(executablePath) } : {}),
-    args: [...(executablePath ? [] : [resolve('out/main/index.js')]), `--user-data-dir=${userData}`],
+    args: [executablePath ? '--enable-logging=stderr' : resolve('out/main/index.js'), `--user-data-dir=${userData}`, ...platformArgs],
     env: environment,
     timeout: 60_000
   })
   app = instance
+  if (executablePath) instance.process().stderr?.on('data', chunk => process.stderr.write(chunk))
   const page = await instance.firstWindow()
-  page.on('pageerror', error => errors.push(error.message))
-  page.on('console', message => { if (message.type() === 'error') errors.push(message.text()) })
-  await page.getByRole('tab', { name: 'Effects', exact: true }).waitFor()
+  page.setDefaultTimeout(30_000)
+  const rendererError = message => {
+    errors.push(message)
+    if (executablePath) console.error('Packaged renderer:', message)
+  }
+  page.on('pageerror', error => rendererError(error.message))
+  page.on('console', message => { if (message.type() === 'error') rendererError(message.text()) })
+  try {
+    await page.getByRole('tab', { name: 'Effects', exact: true }).waitFor()
+  } catch (error) {
+    await describeStartup(instance, page)
+    throw error
+  }
   return page
 }
 
@@ -145,6 +157,7 @@ try {
   await app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0].setContentSize(1440, 1000))
   await assertNoOverflow(page)
   await assertHeaderMetrics(page, 1440)
+  console.log('Desktop smoke: checking initial workspace and computer summary.')
   assert.equal(await page.locator('.workspace-tabs svg').count(), 0, 'Workspace tabs are text-only')
   assert.equal(await page.locator('.workspace-tab-divider').count(), 2)
   assert.equal(await page.locator('.workspace-tab-divider').first().textContent(), '|')
@@ -159,6 +172,7 @@ try {
   assert.equal(await page.getByRole('button', { name: 'Play audio', exact: true }).isDisabled(), true)
   assert.equal(await page.evaluate(() => typeof window.require), 'undefined')
   assert.equal(await page.evaluate(() => typeof window.soundStudio?.platform), 'string')
+  console.log('Desktop smoke: requesting computer summary.')
   const computer = await page.evaluate(() => window.soundStudio.getComputerSummary())
   assert.equal(computer.ok, true)
   assert.ok(computer.value.os && computer.value.cpu && computer.value.ramTotal > 0)
@@ -175,6 +189,7 @@ try {
   await page.getByLabel('Take name').fill('Forest ambience')
   await page.getByLabel('Describe your sound').fill('Rain through a forest canopy')
   await page.getByLabel('Seamless loop').check()
+  console.log('Desktop smoke: opening model settings.')
   const settingsBeforeOpen = await page.evaluate(() => localStorage.getItem('sound-studio.backend.v1'))
   let models = await openModels(page, { advanced: false })
   await models.waitFor()
@@ -182,6 +197,7 @@ try {
   assert.equal(await models.getByRole('heading', { name: 'Your computer' }).isVisible(), true)
   assert.match(await models.locator('.computer-summary').innerText(), /total \/ .*available/)
   assert.match(await models.locator('.computer-summary').innerText(), /Unknown - connect in Backend connections/)
+  console.log('Desktop smoke: refreshing computer summary.')
   await models.getByRole('button', { name: 'Refresh', exact: true }).click()
   await page.waitForFunction(() => document.querySelector('.computer-summary').getAttribute('aria-busy') === 'false')
   assert.equal(await page.evaluate(() => localStorage.getItem('sound-studio.backend.v1')), settingsBeforeOpen, 'Opening and refreshing do not change backend/model settings')
@@ -205,14 +221,23 @@ try {
   }
   assert.equal(await models.getByRole('radio', { name: /^Stable Audio Open 1\.0 \(recommended\)/ }).isChecked(), true)
   assert.equal(await models.getByRole('checkbox', { name: /Allow cloud partner models/ }).isDisabled(), true)
-  await models.getByRole('combobox', { name: 'Task', exact: true }).focus()
-  await page.keyboard.press('ArrowDown')
-  await page.keyboard.press('Enter')
-  assert.equal(await models.getByRole('combobox', { name: 'Task', exact: true }).inputValue(), 'music', 'Task dropdown supports keyboard selection')
+  const taskDropdown = models.getByRole('combobox', { name: 'Task', exact: true })
+  if (process.platform === 'darwin') {
+    // Avoid the native menu: the macOS runner stopped responding after the synthetic key sequence.
+    console.log('Desktop smoke: selecting Music without the native task menu on macOS.')
+    await taskDropdown.selectOption('music')
+  } else {
+    console.log('Desktop smoke: selecting Music with the keyboard.')
+    await taskDropdown.focus()
+    await page.keyboard.press('ArrowDown')
+    await page.keyboard.press('Enter')
+  }
+  console.log('Desktop smoke: verifying task dropdown selection.')
+  assert.equal(await taskDropdown.inputValue(), 'music', 'Task dropdown switches to Music')
   assert.equal(await models.getByRole('radio', { name: /^ACE-Step 1\.5 Turbo/ }).isChecked(), true)
   assert.equal(await models.getByRole('radio', { name: /^ACE-Step v1 3\.5B/ }).count(), 1)
   assert.equal(await models.getByRole('radio', { name: /^Mirelo/ }).count(), 0, 'Effects-only cloud models are not offered for music')
-  assert.deepEqual(await models.getByRole('combobox', { name: 'Task', exact: true }).locator('option').allTextContents(), ['Effects', 'Music', 'Decomposer'], 'Generation and analysis tasks share the settings dropdown')
+  assert.deepEqual(await taskDropdown.locator('option').allTextContents(), ['Effects', 'Music', 'Decomposer'], 'Generation and analysis tasks share the settings dropdown')
   await models.getByRole('radio', { name: /^ACE-Step v1 3\.5B/ }).check()
   await page.keyboard.press('Escape')
   models = await openModels(page, { advanced: false })
@@ -234,6 +259,7 @@ try {
   assert.equal(afterReset.endpoint, beforeReset.endpoint)
   assert.equal(afterReset.connectOnLaunch, beforeReset.connectOnLaunch)
   assert.equal((await page.evaluate(() => window.soundStudio.getCloudStatus())).value.enabled, false, 'Changing models never enables cloud consent')
+  console.log('Desktop smoke: checking model settings reset and task changes.')
   await models.getByRole('combobox', { name: 'Task', exact: true }).selectOption('effects')
   await models.getByRole('button', { name: 'Use recommended setup', exact: true }).click()
   await models.getByRole('combobox', { name: 'Task', exact: true }).selectOption('music')
@@ -537,6 +563,8 @@ try {
     await models.getByRole('button', { name: 'Remove key' }).click()
     await models.getByText('API key removed and cloud models disabled.').waitFor()
   } else {
+    // Headless Linux runners may have no OS keyring. Exercise the refusal path
+    // instead of waiting for a field that is deliberately absent.
     await models.getByText('This device cannot encrypt secrets, so an API key cannot be stored.').waitFor()
     assert.equal(await models.locator('#cloud-key').count(), 0)
     assert.equal(await models.getByRole('checkbox', { name: /Allow cloud partner models/ }).isDisabled(), true)
@@ -544,7 +572,8 @@ try {
     assert.equal(refused.ok, false)
     assert.match(refused.error, /cannot encrypt/)
     assert.equal(existsSync(join(userData, 'cloud-access.json')), false, 'An unavailable keyring never writes a key')
-    assert.deepEqual(await page.evaluate(() => window.soundStudio.getCloudStatus()), cloudStatus, 'Refused storage leaves cloud access disabled')
+    const unchanged = await page.evaluate(() => window.soundStudio.getCloudStatus())
+    assert.deepEqual(unchanged, cloudStatus, 'Refused storage leaves cloud access disabled')
     console.log('OS encryption unavailable: verified cloud refusal; encrypted cloud generation was not run.')
   }
   await models.getByRole('radio', { name: /^Stable Audio Open 1\.0/ }).check()
@@ -766,8 +795,11 @@ try {
     assert.equal(await reachable(mock.endpoint), true, 'A ComfyUI started elsewhere is never stopped')
   }  assert.deepEqual(errors, [], 'No renderer errors or CSP violations')
   console.log(`Desktop smoke passed against a mock ComfyUI (${mock.prompts.length} prompts): connection policy, ${fakeComfy ? 'starting and stopping a ComfyUI install, ' : ''}local, failed, cancelled, ${encryptionAvailable ? 'encrypted cloud opt-in jobs' : 'cloud storage refusal (no OS encryption)'} and custom-workflow jobs, playback, export with provenance, library delete, Decomposer planning and handoff, relaunch persistence, corrupt-storage handling and minimum window size.`)
+} catch (error) {
+  console.error('Desktop smoke failed before cleanup:', error)
+  throw error
 } finally {
-  if (app) await app.close()
+  if (app) await closeApp(app)
   await mock.close()
   await rm(userData, { recursive: true, force: true, maxRetries: 5, retryDelay: 500 })
   await rm(exportDir, { recursive: true, force: true, maxRetries: 5, retryDelay: 500 })
