@@ -82,6 +82,25 @@ test('finds only contiguous spans below an explicit threshold on every channel',
   })
 })
 
+test('measures low-level ambience without treating it as silence unless an explicit threshold covers it', () => {
+  // A deterministic 0.01-amplitude (-40 dBFS) 100 Hz tone over one second.
+  const rate = 8000
+  const ambience = Float32Array.from({ length: rate }, (_, frame) => 0.01 * Math.sin(2 * Math.PI * 100 * frame / rate))
+  const range = { startFrame: 0, endFrame: rate }
+  const report = measureAudio([ambience], rate, range)
+  assert.ok(Math.abs(report.channels[0].samplePeak - 0.01) < 1e-6)
+  assert.ok(Math.abs(report.channels[0].rms - 0.01 / Math.SQRT2) < 1e-6)
+  assert.ok(Math.abs(report.channels[0].dcOffset) < 1e-9)
+  assert.equal(report.channels[0].fullScaleSamples, 0)
+
+  const minimumDurationMs = 250
+  assert.deepEqual(findQuietSpans([ambience], rate, range, 0.001, minimumDurationMs).spans, [], 'Ambience above the threshold is not a quiet span')
+  const covered = findQuietSpans([ambience], rate, range, 0.02, minimumDurationMs).spans
+  assert.equal(covered.length, 1)
+  assert.deepEqual([covered[0].startFrame, covered[0].endFrame], [0, rate])
+  assert.ok(covered[0].peak <= Math.fround(0.02))
+})
+
 test('uses a ceiling for minimum duration and retains a qualifying trailing span', () => {
   const report = findQuietSpans([Float32Array.of(0, 0, 0, 0)], 2000, { startFrame: 0, endFrame: 4 }, 0, 1.1)
   assert.equal(report.minimumDurationFrames, 3)

@@ -81,6 +81,11 @@ duration of 100 ms; both options can be changed before running checks. It
 shows the effective duration rounded up to frames, paginates matching spans,
 and can seek to each span's first frame without starting playback.
 
+A deterministic unit fixture covers low-level ambience: a 0.01-amplitude
+(-40 dBFS) tone is measured to within 1e-6 of its expected peak and RMS. It
+produces no quiet spans at the default 0.001 threshold and is reported as quiet
+only when the user raises the threshold above its level.
+
 ## Not implemented
 
 The in-app report is available only for generated WAV takes; FLAC,
