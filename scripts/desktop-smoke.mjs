@@ -615,12 +615,14 @@ try {
   await page.keyboard.press('Escape')
   await page.getByRole('button', { name: 'Generate music', exact: true }).click()
   await jobStatus(page, 'Completed')
+  // Both music takes (ACE-Step and the custom workflow) exist whether or not OS encryption is available. Waiting for
+  // the second take also guards against the job card still showing the previous "Completed" job just after the click.
+  await expectTakes(page, 2)
   const custom = lastPrompt().prompt
   assert.equal(custom['1'].inputs.bpm, 85)
   assert.equal(custom['1'].inputs.duration, 30)
   assert.equal(typeof custom['1'].inputs.seed, 'number')
   assert.match(custom['1'].inputs.prompt, /lo-fi/)
-  await expectTakes(page, encryptionAvailable ? 2 : 1)
   const musicTakes = page.locator('.takes-section:visible .take-row')
   await musicTakes.filter({ hasText: 'ACE-Step 1.5 Turbo' }).click()
   await page.getByRole('button', { name: 'Run audio checks' }).click()
