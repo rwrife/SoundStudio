@@ -7,6 +7,9 @@ export interface DecodedWav {
 
 const pcmBits = new Set([8, 16, 24, 32])
 const maximumDecodedBytes = 512 * 1024 * 1024
+const extensibleFormat = 0xfffe
+// Bytes 2-15 shared by the KSDATAFORMAT_SUBTYPE_PCM and _IEEE_FLOAT GUIDs; bytes 0-1 hold the format code.
+const subformatGuidTail = [0x00, 0x00, 0x00, 0x00, 0x10, 0x00, 0x80, 0x00, 0x00, 0xaa, 0x00, 0x38, 0x9b, 0x71]
 
 /** Decodes supported interleaved RIFF/WAVE samples to normalized planar PCM without modifying the input. */
 export function decodeWav(bytes: Uint8Array): DecodedWav {
@@ -30,8 +33,22 @@ export function decodeWav(bytes: Uint8Array): DecodedWav {
     if (end > containerEnd) throw new Error(`The WAV ${id.trim() || 'chunk'} chunk is truncated.`)
     if (id === 'fmt ') {
       if (format || size < 16) throw new Error('The WAV format chunk is invalid.')
+      let encoding = view.getUint16(body, true)
+      if (encoding === extensibleFormat) {
+        // WAVE_FORMAT_EXTENSIBLE: the real format lives in the subformat GUID. Accept only PCM or IEEE float whose
+        // valid bits fill the container, so samples decode exactly as their non-extensible equivalents.
+        if (size < 40 || view.getUint16(body + 16, true) < 22) throw new Error('The WAV extensible format chunk is invalid.')
+        const subformat = view.getUint16(body + 24, true)
+        if (subformatGuidTail.some((value, index) => bytes[body + 26 + index] !== value) || (subformat !== 1 && subformat !== 3)) {
+          throw new Error('Unsupported WAV extensible subformat.')
+        }
+        if (view.getUint16(body + 18, true) !== view.getUint16(body + 14, true)) {
+          throw new Error('WAV extensible files with padded sample containers are not supported.')
+        }
+        encoding = subformat
+      }
       format = {
-        encoding: view.getUint16(body, true),
+        encoding,
         channels: view.getUint16(body + 2, true),
         sampleRate: view.getUint32(body + 4, true),
         byteRate: view.getUint32(body + 8, true),
