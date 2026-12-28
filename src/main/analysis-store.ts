@@ -112,10 +112,22 @@ export class AnalysisStore {
   private importing = false
   private closing = false
   private writes = new Set<string>()
+  private saves = new Map<string, Promise<void>>()
   constructor(readonly root: string, readonly runtime: LocalRuntime) {}
   private assetDir(id: string) { return join(this.root, 'assets', idSchema.parse(id)) }
   private jobDir(id: string) { return join(this.root, 'analyses', idSchema.parse(id)) }
-  private async saveJob(record: JobRecord) { await atomicJson(join(this.jobDir(record.job.id), 'job.json'), record) }
+  /**
+   * Saves of one job run in call order. Cancelling a running job saves from both cancel() and the worker's failure
+   * path; on Windows, overlapping renames onto the same job.json fail with EPERM.
+   */
+  private saveJob(record: JobRecord): Promise<void> {
+    const id = record.job.id
+    const snapshot = structuredClone(record)
+    const save = (this.saves.get(id) ?? Promise.resolve()).catch(() => {}).then(() => atomicJson(join(this.jobDir(id), 'job.json'), snapshot))
+    this.saves.set(id, save)
+    void save.catch(() => {}).finally(() => { if (this.saves.get(id) === save) this.saves.delete(id) })
+    return save
+  }
   async initialize() {
     for (const [directory, schema] of [
       ['assets', assetRecordSchema],

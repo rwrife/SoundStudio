@@ -225,6 +225,48 @@ test('queue cancellation, worker crashes and restart recovery never publish succ
     assert.equal(await readFile(join(root, 'data', 'assets', corruptId, 'asset.json'), 'utf8'), '{"version":99}')
   } finally { store.shutdown(); await rm(root, { recursive: true, force: true }) }
 })
+test('cancelling a running analysis never overlaps saves of its record', async t => {
+  const root = await mkdtemp(join(tmpdir(), 'decomposer-cancel-save-'))
+  const runtime = new ContractRuntime(join(root, 'runtime'), root)
+  const store = new AnalysisStore(join(root, 'data'), runtime)
+  const rename = fs.rename
+  const inFlight = new Map<string, number>()
+  let overlaps = 0
+  // Slow every rename so concurrent saves of one job.json would overlap; Windows rejects those with EPERM.
+  const trackRename: typeof rename = async (from, to) => {
+    const target = String(to)
+    const count = (inFlight.get(target) ?? 0) + 1
+    inFlight.set(target, count)
+    if (count > 1) overlaps++
+    try {
+      await new Promise(resolve => setTimeout(resolve, 30))
+      await rename(from, to)
+    } finally { inFlight.set(target, inFlight.get(target)! - 1) }
+  }
+  try {
+    await store.initialize()
+    const source = join(root, 'song.wav'); await writeFile(source, wav())
+    const asset = await store.importFile(source)
+    runtime.wait = true
+    const job = await store.start({ assetId: asset.id, title: 'Cancel', options: { ...defaultOptions, end: 1 } })
+    await eventually(() => store.snapshot().jobs[0].state === 'running')
+    const mockedRename = t.mock.method(fs, 'rename', trackRename)
+    syncBuiltinESMExports()
+    try {
+      await store.cancel(job.id)
+      await eventually(() => !store.isWorking())
+      await eventually(() => [...inFlight.values()].every(count => count === 0))
+    } finally {
+      mockedRename.mock.restore()
+      syncBuiltinESMExports()
+    }
+    assert.equal(overlaps, 0, 'Saves of one job record must not overlap')
+    assert.deepEqual(store.snapshot().errors, [])
+    const saved = JSON.parse(await readFile(join(root, 'data', 'analyses', job.id, 'job.json'), 'utf8')).job
+    assert.equal(saved.state, 'cancelled')
+    assert.equal(saved.raw, null)
+  } finally { store.shutdown(); await rm(root, { recursive: true, force: true }) }
+})
 test('worker subprocess errors and aborts propagate, invalid WAV is rejected', async () => {
   await assert.rejects(command(process.execPath, ['-e', 'console.error("crashed");process.exit(2)'], undefined, () => {}), /crashed/)
   const abort = new AbortController()
