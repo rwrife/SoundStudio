@@ -37,7 +37,8 @@ export function decodeWav(bytes: Uint8Array): DecodedWav {
       if (encoding === extensibleFormat) {
         // WAVE_FORMAT_EXTENSIBLE: the real format lives in the subformat GUID. Accept only PCM or IEEE float whose
         // valid bits fill the container, so samples decode exactly as their non-extensible equivalents.
-        if (size < 40 || view.getUint16(body + 16, true) < 22) throw new Error('The WAV extensible format chunk is invalid.')
+        const extensionSize = size >= 18 ? view.getUint16(body + 16, true) : 0
+        if (extensionSize < 22 || extensionSize > size - 18) throw new Error('The WAV extensible format chunk is invalid.')
         const subformat = view.getUint16(body + 24, true)
         if (subformatGuidTail.some((value, index) => bytes[body + 26 + index] !== value) || (subformat !== 1 && subformat !== 3)) {
           throw new Error('Unsupported WAV extensible subformat.')

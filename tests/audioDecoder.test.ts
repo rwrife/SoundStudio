@@ -96,6 +96,7 @@ test('rejects unsupported or malformed WAVE_FORMAT_EXTENSIBLE data', () => {
   assert.throws(() => decodeWav(extensible(pcm, { guidTail: 0x72 })), /extensible subformat/)
   assert.throws(() => decodeWav(extensible(pcm, { validBits: 20 })), /padded sample containers/)
   assert.throws(() => decodeWav(extensible(pcm, { cbSize: 0 })), /extensible format chunk is invalid/)
+  assert.throws(() => decodeWav(extensible(pcm, { cbSize: 23 })), /extensible format chunk is invalid/)
 
   const shortChunk = wav(1, 16, [0])
   new DataView(shortChunk.buffer).setUint16(20, 0xfffe, true)
