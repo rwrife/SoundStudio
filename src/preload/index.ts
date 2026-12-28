@@ -53,7 +53,8 @@ const bridge: SoundStudioBridge = {
   },
   listTakes: () => invoke(channels.listTakes),
   readTakeAudio: takeId => invoke(channels.takeAudio, takeId),
-  exportTake: takeId => invoke(channels.exportTake, takeId),
+  saveTakeAudioChecks: (takeId, report) => invoke(channels.takeChecksSave, takeId, report),
+  exportTake: (takeId, options) => invoke(channels.exportTake, takeId, options),
   deleteTake: takeId => invoke(channels.deleteTake, takeId)
 }
 
