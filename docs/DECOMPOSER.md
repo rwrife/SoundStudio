@@ -206,7 +206,7 @@ The 200,000-character Music draft is for preserving evidence, not bypassing gene
 
 | Location | Responsibility |
 |---|---|
-| `src/main` | Lifecycle, trusted-frame IPC, safe dialogs, opaque asset registry, range media streaming, atomic durable records, job queue, runtime acquisition and non-overwriting exports |
+| `src/main` | Lifecycle, trusted-frame IPC, safe dialogs, opaque asset registry, range media streaming, atomic durable records (saves of one job are serialized), job queue, runtime acquisition and non-overwriting exports |
 | `src/preload` | Fixed typed methods only; no arbitrary filesystem, shell, URL or process APIs |
 | `src/renderer` | Workflow UI, audio review, correction editing, model setup and draft persistence |
 | `src/shared` | Strict analysis/runtime/result schemas and versioned draft migration |
