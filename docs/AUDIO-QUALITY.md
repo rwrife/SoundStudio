@@ -11,8 +11,14 @@ or 32 bits per sample, or IEEE float at 32 or 64 bits per sample. It returns
 one normalized `Float32Array` per channel and rejects malformed chunks,
 unsupported encodings, incomplete frames, non-finite float samples, and samples
 outside `[-1, 1]`. It reads the supplied bytes only; it does not edit or write
-audio. Decoded channel buffers are limited to 512 MiB total. Other containers
-and WAVE_FORMAT_EXTENSIBLE are not supported by this decoder.
+audio. Decoded channel buffers are limited to 512 MiB total.
+
+WAVE_FORMAT_EXTENSIBLE files are accepted when their subformat GUID is PCM or
+IEEE float and their valid bits per sample equal the container size. They decode
+exactly like the equivalent canonical WAV. The channel mask is not interpreted:
+channels keep their file order. Extensible files with padded containers, such as
+20 valid bits in a 24-bit container, other subformats, and other containers are
+not supported by this decoder.
 
 ## Input and ranges
 
@@ -88,8 +94,8 @@ only when the user raises the threshold above its level.
 
 ## Not implemented
 
-The in-app report is available only for generated WAV takes; FLAC,
-WAVE_FORMAT_EXTENSIBLE, and non-WAV audio are not decoded by this path. Saved
+The in-app report is available only for generated WAV takes; FLAC, padded or
+non-PCM/float WAVE_FORMAT_EXTENSIBLE, and non-WAV audio are not decoded by this path. Saved
 reports are associated with the take's SHA-256 source hash and explicit options
 (range, quiet threshold, quiet minimum duration). Export includes a saved report
 only when explicitly selected by the user; otherwise provenance contains no
