@@ -1,7 +1,8 @@
 # Audio diagnostics foundation
 
 This document describes the read-only WAV decoder and PCM measurement
-functions in `src/shared/audioDecoder.ts` and `src/shared/audioMeasurements.ts`.
+functions in `src/shared/audioDecoder.ts`, `src/shared/audioMeasurements.ts` and`r
+`src/shared/audioLoudness.ts`.
 The generated-take preview can run these measurements on demand for WAV takes.
 
 ## WAV decoding
@@ -92,6 +93,39 @@ A deterministic unit fixture covers low-level ambience: a 0.01-amplitude
 produces no quiet spans at the default 0.001 threshold and is reported as quiet
 only when the user raises the threshold above its level.
 
+## Integrated loudness: `bs1770-4-integrated-v1`
+
+`measureIntegratedLoudness` implements ITU-R BS.1770-4 gated integrated
+loudness for mono or stereo PCM over the same half-open frame range. It is not
+yet shown in the in-app report.
+
+- **Filter:** the BS.1770-4 K-weighting pre-filter and RLB high-pass, derived
+  for the source sample rate with the bilinear transform. At 48 kHz they equal
+  the Recommendation's tabulated coefficients. Filters start from silence at
+  the range's first frame.
+- **Channels:** each channel has weight 1.0, so a mono 0 dBFS 1 kHz sine
+  measures about -3.01 LUFS. More than two channels are reported as
+  `unsupported-channel-count`, because WAV channel order alone does not
+  identify surround channels or LFE.
+- **Gating:** 400 ms blocks with 75% overlap (a 100 ms step rounded to whole
+  frames; the block is four steps). Blocks at or below the -70 LUFS absolute
+  gate are dropped, then blocks at or below the relative gate (the mean of the
+  remaining blocks minus 10 LU). Frames after the last full step are not used.
+- **Result:** `integratedLufs` in LUFS (equivalent to LKFS) with the relative
+  gate, block timing and block counts. When no value can be measured it is
+  `null` with an `unavailableReason`: range shorter than one 400 ms block,
+  every block below the absolute gate, more than two channels, or a sample
+  rate below 8 kHz.
+
+Unit tests reproduce EBU Tech 3341 cases 1 to 5 (stereo 1 kHz sines, including
+both gates and level changes) within the specification's 0.1 LU tolerance, a
+44.1 kHz sine, a mono sine and a sub-range. During development, three noise
+and tone mixes at 48, 44.1 and 32 kHz agreed with pyloudnorm 0.1's exact
+(`DeMan`) K-weighting to four decimal places. Integrated loudness is a
+technical measurement, not a delivery target or a judgment of mix quality;
+the code sets no loudness target. Short-term and momentary loudness, loudness
+range (LRA) and true peak are not implemented.
+
 ## Not implemented
 
 The in-app report is available only for generated WAV takes; FLAC, padded or
@@ -102,5 +136,5 @@ only when explicitly selected by the user; otherwise provenance contains no
 audio-check report. Saving checks rejects audio that changed after it was read;
 loading or exporting a report rejects a source hash mismatch. Export writes the
 same byte snapshot that was checked against the report. The selected range is used for analysis only; it does not
-change the take's playback loop setting. The functions do not measure true peak
-or integrated loudness and do not determine artistic or perceptual quality.
+change the take's playback loop setting. The functions do not measure true peak,
+and the in-app report does not show integrated loudness. They do not determine artistic or perceptual quality.
