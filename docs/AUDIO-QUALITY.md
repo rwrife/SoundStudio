@@ -96,8 +96,12 @@ only when the user raises the threshold above its level.
 ## Integrated loudness: `bs1770-4-integrated-v1`
 
 `measureIntegratedLoudness` implements ITU-R BS.1770-4 gated integrated
-loudness for mono or stereo PCM over the same half-open frame range. It is not
-yet shown in the in-app report.
+loudness for mono or stereo PCM over the same half-open frame range. The in-app
+report runs it on every audio check, over the selected range, and shows the
+value in LUFS with the gate and block counts, or the reason it is unavailable.
+It is saved with the report and included in export provenance only when the
+saved report is selected. Reports saved before loudness was added load with
+`loudness: null` and ask the user to run checks again.
 
 - **Filter:** the BS.1770-4 K-weighting pre-filter and RLB high-pass, derived
   for the source sample rate with the bilinear transform. At 48 kHz they equal
@@ -136,5 +140,5 @@ only when explicitly selected by the user; otherwise provenance contains no
 audio-check report. Saving checks rejects audio that changed after it was read;
 loading or exporting a report rejects a source hash mismatch. Export writes the
 same byte snapshot that was checked against the report. The selected range is used for analysis only; it does not
-change the take's playback loop setting. The functions do not measure true peak,
-and the in-app report does not show integrated loudness. They do not determine artistic or perceptual quality.
+change the take's playback loop setting. The functions do not measure true peak
+and do not determine artistic or perceptual quality.

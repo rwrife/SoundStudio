@@ -264,3 +264,35 @@ test('take records must match their id and contain a valid request', () => {
   assert.throws(() => parseTakeAudioChecksDraft({ ...checksDraft, options: { ...checksDraft.options, rangeEndFrame: 50000 } }))
   assert.throws(() => parseTakeAudioChecksReport({ version: 1, savedAt: new Date(0).toISOString(), sourceSha256: 'zzz', ...checksDraft }))
 })
+
+test('saved audio checks accept loudness, older reports without it, and reject mismatched loudness', () => {
+  const draft = {
+    sourceFrameCount: 48000,
+    options: { rangeStartFrame: 0, rangeEndFrame: 48000, quietMaximumAmplitude: 0.001, quietMinimumDurationMs: 100 },
+    measurements: {
+      algorithm: 'normalized-pcm-v2', sampleRate: 48000, range: { startFrame: 0, endFrame: 48000 },
+      channels: [{ samplePeak: 0.5, rms: 0.3, dcOffset: 0, fullScaleSamples: 0, boundaryStep: 0, maximumAdjacentStep: 0.1, maximumAdjacentStepFrame: 1 }]
+    },
+    quietSpans: {
+      algorithm: 'all-channels-quiet-v1', sampleRate: 48000, range: { startFrame: 0, endFrame: 48000 },
+      maximumAmplitude: 0.001, minimumDurationFrames: 4800, spans: []
+    }
+  }
+  const loudness = {
+    algorithm: 'bs1770-4-integrated-v1', sampleRate: 48000, range: { startFrame: 0, endFrame: 48000 }, blockFrames: 19200,
+    stepFrames: 4800, totalBlocks: 7, gatedBlocks: 7, relativeGateLufs: -23.5, integratedLufs: -13.5, unavailableReason: null
+  }
+  assert.equal(parseTakeAudioChecksDraft(draft).loudness, null)
+  assert.equal(parseTakeAudioChecksDraft({ ...draft, loudness }).loudness?.integratedLufs, -13.5)
+  const unavailable = { ...loudness, totalBlocks: 0, gatedBlocks: 0, relativeGateLufs: null, integratedLufs: null, unavailableReason: 'range-shorter-than-block' }
+  assert.equal(parseTakeAudioChecksDraft({ ...draft, loudness: unavailable }).loudness?.unavailableReason, 'range-shorter-than-block')
+  for (const bad of [
+    { ...loudness, range: { startFrame: 1, endFrame: 48000 } },
+    { ...loudness, sampleRate: 44100 },
+    { ...loudness, integratedLufs: null },
+    { ...unavailable, integratedLufs: -20 },
+    { ...loudness, unavailableReason: 'too-quiet' },
+    { ...loudness, gatedBlocks: 8 },
+    { ...loudness, blockFrames: 19000 }
+  ]) assert.throws(() => parseTakeAudioChecksDraft({ ...draft, loudness: bad }), JSON.stringify(bad))
+})

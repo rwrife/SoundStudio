@@ -2,11 +2,19 @@ import { useEffect, useRef, useState } from 'react'
 import { Activity, AlertTriangle, AudioLines, Pause, Play, SkipBack } from 'lucide-react'
 import { describeAudio, formatTime, type AudioInfo } from '../shared/audio'
 import { decodeWav } from '../shared/audioDecoder'
+import { measureIntegratedLoudness, type IntegratedLoudness, type LoudnessUnavailableReason } from '../shared/audioLoudness'
 import { createLoopSeamPreview, describeLoopSeam, findQuietSpans, measureAudio, type AudioMeasurements, type LoopSeamPreview, type QuietSpanAnalysis } from '../shared/audioMeasurements'
 import { takeDisplayTitle, type TakeRecord } from '../shared/generation'
 
 const barCount = 120
 const quietSpansPerPage = 20
+
+const loudnessUnavailable: Record<LoudnessUnavailableReason, string> = {
+  'unsupported-channel-count': 'measured only for mono or stereo audio',
+  'unsupported-sample-rate': 'not measured below 8 kHz',
+  'range-shorter-than-block': 'the analyzed range is shorter than one 400 ms gating block',
+  'below-absolute-gate': 'every 400 ms block is below the -70 LUFS absolute gate'
+}
 
 type Loaded = { blob: Blob; url: string; info: AudioInfo; peaks: number[] | null; silent: boolean; decodeError: string }
 type SeamPlayback = { context: AudioContext; source?: AudioBufferSourceNode }
@@ -35,6 +43,7 @@ export function TakePlayer({ take, saveAudioChecks }: { take: TakeRecord; saveAu
   const [quietDuration, setQuietDuration] = useState('100')
   const [quietSpans, setQuietSpans] = useState<QuietSpanAnalysis | null>(null)
   const [quietPage, setQuietPage] = useState(0)
+  const [loudness, setLoudness] = useState<IntegratedLoudness | null>(null)
   const [rangeStartFrame, setRangeStartFrame] = useState('0')
   const [rangeEndFrame, setRangeEndFrame] = useState('')
   const [sourceFrameCount, setSourceFrameCount] = useState<number | null>(null)
@@ -49,7 +58,7 @@ export function TakePlayer({ take, saveAudioChecks }: { take: TakeRecord; saveAu
     setLoaded(null); setError(''); setPlaying(false); setTime(0); setDuration(take.audio.durationSeconds)
     setRangeStartFrame('0'); setRangeEndFrame(''); setSourceFrameCount(null)
     setQuietThreshold('0.001'); setQuietDuration('100')
-    setMeasurements(null); setQuietSpans(null)
+    setMeasurements(null); setQuietSpans(null); setLoudness(null)
     setQuietPage(0); setCheckError(''); setChecking(false)
     setSeamPreview(null); setSeamState('idle'); setSeamError('')
     void (async () => {
@@ -65,6 +74,7 @@ export function TakePlayer({ take, saveAudioChecks }: { take: TakeRecord; saveAu
           setSourceFrameCount(take.audioChecks.sourceFrameCount)
           setMeasurements(take.audioChecks.measurements)
           setQuietSpans(take.audioChecks.quietSpans)
+          setLoudness(take.audioChecks.loudness)
         } else setCheckError('The saved report no longer matches this audio. Run audio checks again.')
       }
       const { bytes, mimeType, info } = result.value
@@ -123,6 +133,7 @@ export function TakePlayer({ take, saveAudioChecks }: { take: TakeRecord; saveAu
     setCheckError('')
     setMeasurements(null)
     setQuietSpans(null)
+    setLoudness(null)
     setSeamPreview(null)
     setSeamError('')
     try {
@@ -139,6 +150,7 @@ export function TakePlayer({ take, saveAudioChecks }: { take: TakeRecord; saveAu
       const range = { startFrame: Number(startValue), endFrame: endValue ? Number(endValue) : sourceFrames }
       const measurements = measureAudio(decoded.channels, decoded.sampleRate, range)
       const quietSpans = findQuietSpans(decoded.channels, decoded.sampleRate, range, Number(quietThreshold), Number(quietDuration))
+      const loudness = measureIntegratedLoudness(decoded.channels, decoded.sampleRate, range)
       const seamPreview = createLoopSeamPreview(decoded.channels, decoded.sampleRate, range)
       await saveAudioChecks(take.id, {
         sourceSha256: result.value.sourceSha256,
@@ -150,11 +162,13 @@ export function TakePlayer({ take, saveAudioChecks }: { take: TakeRecord; saveAu
           quietMinimumDurationMs: Number(quietDuration)
         },
         measurements,
-        quietSpans
+        quietSpans,
+        loudness
       })
       setSourceFrameCount(sourceFrames)
       setMeasurements(measurements)
       setQuietSpans(quietSpans)
+      setLoudness(loudness)
       setSeamPreview(seamPreview)
       setQuietPage(0)
     } catch (error) {
@@ -276,6 +290,15 @@ export function TakePlayer({ take, saveAudioChecks }: { take: TakeRecord; saveAu
           <button className="text-button" disabled={!loaded} onClick={() => seekToMeasurementFrame(Math.max(measurements.range.startFrame, measurements.range.endFrame - 1 - Math.floor(measurements.sampleRate / 4)))}>Seek before boundary end</button>
         </div>
         <p className="field-hint">The end control seeks up to 0.25 seconds before the last measured sample. These controls do not start playback or change the take's loop setting.</p>
+        <section aria-label="Integrated loudness">
+          <h4>Integrated loudness{loudness ? ` / ${loudness.algorithm}` : ''}</h4>
+          {!loudness ? <p className="field-hint">Not measured in this saved report. Run audio checks again to measure loudness.</p>
+            : loudness.integratedLufs !== null ? <>
+              <p className="audio-check-value">{loudness.integratedLufs.toFixed(1)} LUFS</p>
+              <p className="field-hint">ITU-R BS.1770-4 over the analyzed frames: K-weighted, 400 ms blocks ({loudness.blockFrames} frames) every {loudness.stepFrames} frames, -70 LUFS absolute gate and {loudness.relativeGateLufs!.toFixed(1)} LUFS relative gate; {loudness.gatedBlocks} of {loudness.totalBlocks} blocks counted. A measurement, not a loudness target or quality verdict; it is not true peak.</p>
+            </>
+            : <p className="field-hint">Unavailable: {loudnessUnavailable[loudness.unavailableReason!]}.</p>}
+        </section>
         {seam && <section aria-label="Loop-range boundary audition">
           <h4>Loop-range boundary audition / {seam.algorithm}</h4>
           <p className="field-hint">One-shot excerpt: tail frames {seam.tailStartFrame}–{seam.range.endFrame} (end exclusive) → loop-range boundary → head frames {seam.range.startFrame}–{seam.headEndFrame}. Up to 250 ms on each side; this is evidence to audition, not a seamless-loop verdict.</p>

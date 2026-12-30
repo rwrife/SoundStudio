@@ -1,4 +1,5 @@
 import type { AudioInfo } from './audio'
+import type { IntegratedLoudness, LoudnessUnavailableReason } from './audioLoudness'
 import type { AudioMeasurements, QuietSpanAnalysis } from './audioMeasurements'
 import { formatMemory, memoryPair } from './hardware'
 import { effectCategories, musicGenres, musicKeys, musicMoods, type Draft, type Workspace } from './workspace'
@@ -788,6 +789,8 @@ export interface TakeAudioChecksDraft {
   options: TakeAudioChecksOptions
   measurements: AudioMeasurements
   quietSpans: QuietSpanAnalysis
+  /** Null for reports saved before loudness was measured. */
+  loudness: IntegratedLoudness | null
 }
 
 export interface TakeAudioChecksReport extends TakeAudioChecksDraft {
@@ -898,12 +901,44 @@ function parseQuietSpanAnalysis(value: unknown): QuietSpanAnalysis {
   }
 }
 
+const loudnessUnavailableReasons: readonly LoudnessUnavailableReason[] = ['unsupported-channel-count', 'unsupported-sample-rate', 'range-shorter-than-block', 'below-absolute-gate']
+
+function parseIntegratedLoudness(value: unknown): IntegratedLoudness {
+  const message = 'Unrecognized loudness measurement.'
+  if (!isRecord(value) || value.algorithm !== 'bs1770-4-integrated-v1' || !isRecord(value.range)) throw new Error(message)
+  const sampleRate = asSafeInt(value.sampleRate, message, 1)
+  const startFrame = asSafeInt(value.range.startFrame, message, 0)
+  const endFrame = asSafeInt(value.range.endFrame, message, 1)
+  const stepFrames = asSafeInt(value.stepFrames, message, 1)
+  const blockFrames = asSafeInt(value.blockFrames, message, 1)
+  const totalBlocks = asSafeInt(value.totalBlocks, message, 0)
+  const gatedBlocks = asSafeInt(value.gatedBlocks, message, 0)
+  const reason = value.unavailableReason
+  if (endFrame <= startFrame || blockFrames !== stepFrames * 4 || gatedBlocks > totalBlocks) throw new Error(message)
+  if (reason !== null && !loudnessUnavailableReasons.includes(reason as LoudnessUnavailableReason)) throw new Error(message)
+  const optionalLufs = (field: unknown) => field === null ? null : asBoundedNumber(field, message, -1000, 100)
+  const integratedLufs = optionalLufs(value.integratedLufs)
+  const relativeGateLufs = optionalLufs(value.relativeGateLufs)
+  if ((reason === null) !== (integratedLufs !== null) || (reason === null) !== (relativeGateLufs !== null) || (reason === null && gatedBlocks < 1)) {
+    throw new Error(message)
+  }
+  return {
+    algorithm: 'bs1770-4-integrated-v1', sampleRate, range: { startFrame, endFrame }, blockFrames, stepFrames, totalBlocks,
+    gatedBlocks, relativeGateLufs, integratedLufs, unavailableReason: reason as LoudnessUnavailableReason | null
+  }
+}
+
 export function parseTakeAudioChecksDraft(value: unknown): TakeAudioChecksDraft {
   if (!isRecord(value)) throw new Error('Unrecognized audio checks report.')
   const sourceFrames = asSafeInt((value as Record<string, unknown>).sourceFrameCount, 'Unrecognized audio checks report.', 1)
   const options = parseAudioChecksOptions(value.options)
   const measurements = parseAudioMeasurements(value.measurements)
   const quietSpans = parseQuietSpanAnalysis(value.quietSpans)
+  const loudness = value.loudness == null ? null : parseIntegratedLoudness(value.loudness)
+  if (loudness && (loudness.sampleRate !== measurements.sampleRate || loudness.range.startFrame !== options.rangeStartFrame
+    || loudness.range.endFrame !== options.rangeEndFrame)) {
+    throw new Error('Loudness measurement does not match the audio checks range.')
+  }
   if (measurements.sampleRate !== quietSpans.sampleRate) throw new Error('Audio checks sample-rate mismatch.')
   if (measurements.range.startFrame !== options.rangeStartFrame || measurements.range.endFrame !== options.rangeEndFrame
     || quietSpans.range.startFrame !== options.rangeStartFrame || quietSpans.range.endFrame !== options.rangeEndFrame) {
@@ -911,7 +946,7 @@ export function parseTakeAudioChecksDraft(value: unknown): TakeAudioChecksDraft 
   }
   if (quietSpans.maximumAmplitude !== options.quietMaximumAmplitude) throw new Error('Quiet-span threshold mismatch.')
   if (options.rangeEndFrame > sourceFrames) throw new Error('Audio checks range exceeds source frames.')
-  return { sourceFrameCount: sourceFrames, options, measurements, quietSpans }
+  return { sourceFrameCount: sourceFrames, options, measurements, quietSpans, loudness }
 }
 
 export function parseTakeAudioChecksReport(value: unknown): TakeAudioChecksReport {
