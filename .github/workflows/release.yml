@@ -71,6 +71,7 @@ jobs:
         shell: bash
         run: |
           node --input-type=module -e "import fs from 'node:fs'; const { version } = JSON.parse(fs.readFileSync('package.json', 'utf8')); if (process.env.RELEASE_TAG !== 'v' + version) throw new Error('Release tag must match package.json version: v' + version)"
+          test -s "docs/release-notes/$RELEASE_TAG.md" || { echo "::error::Add release notes at docs/release-notes/$RELEASE_TAG.md"; exit 1; }
       - run: npm ci
       - uses: actions/setup-python@ece7cb06caefa5fff74198d8649806c4678c61a1 # v6
         with:
@@ -139,6 +140,11 @@ jobs:
       GH_TOKEN: ${{ github.token }}
       GH_REPO: ${{ github.repository }}
     steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          ref: ${{ inputs.tag || github.ref }}
+          persist-credentials: false
+          sparse-checkout: docs/release-notes
       - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
         with:
           pattern: sound-studio-*
@@ -149,4 +155,4 @@ jobs:
         run: |
           gh release create "$RELEASE_TAG" release/* \
             --verify-tag --draft --title "Sound Studio $RELEASE_TAG" \
-            --notes "Early preview with local ComfyUI generation and local Decomposer analysis. ComfyUI, model weights and analysis runtimes require separate explicit setup. Managed analysis setup supports Windows x64, including x64 emulation on Windows ARM64; macOS/Linux packages do not imply analysis-runtime support. Downloads are unsigned and not notarized. Windows and Linux x86 downloads are 64-bit (x64). Review the downloads before publishing this draft."
+            --notes-file "docs/release-notes/$RELEASE_TAG.md"

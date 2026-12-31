@@ -48,9 +48,15 @@ Sketch the crackle of a campfire, the perfect interface chime, the soundtrack to
 
 Optional **Qwen2.5-Omni Q4** descriptions add timed, qualitative observations about audible sources, performance, energy and changes. This explicitly installed local profile needs existing Windows C++ build tools and 10 GiB available RAM; descriptions remain editable estimates. The separate full-precision Qwen2-Audio profile remains unverified. Neither profile downloads implicitly or falls back to cloud inference. See the [Decomposer guide](docs/DECOMPOSER.md) for setup, limitations and real-output evidence.
 
+## Download and install
+
+Download Sound Studio for Windows (x64 or Arm), macOS (Apple Silicon) or Linux (x64) from the [latest release](https://github.com/rwrife/SoundStudio/releases/latest). Extract the ZIP or archive, or open the DMG, and run **Sound Studio**. You don't need Node.js or the source code.
+
+Downloads aren't code-signed, so Windows SmartScreen and macOS Gatekeeper warn on the first launch. The [install guide](GUIDE.md#install-a-release-download) explains how to open the app anyway, where your data is stored and how to uninstall. ComfyUI, models and the Decomposer analysis runtime are set up separately from inside the app.
+
 ## Basic requirements
 
-- Node.js **22.12 or newer** and npm.
+- To run from source: Node.js **22.12 or newer** and npm. Release downloads don't need them.
 - A desktop environment supported by Electron. Development and testing happen on Windows; other platforms are not yet verified.
 - To generate, a recent [ComfyUI](https://github.com/comfyanonymous/ComfyUI) running on this device, plus at least one model. Local models need a capable GPU; ACE-Step 1.5 suggests about 12 GB of VRAM.
 - Shared planning target with Character Studio: **32 GB system RAM**, with **64 GB and CUDA preferred**. This is not a model-fit guarantee. Stable Audio Open suggests about 6 GB GPU memory and can cover short instrumental music too; ACE-Step's higher-memory default retains lyrics and full-song controls. Model Settings shows measured memory separately from these estimates.
@@ -58,7 +64,7 @@ Optional **Qwen2.5-Omni Q4** descriptions add timed, qualitative observations ab
 
 ## Getting started
 
-From the repository root in PowerShell:
+To run from source, from the repository root in PowerShell:
 
 ```powershell
 npm install
