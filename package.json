@@ -1,7 +1,7 @@
 {
   "name": "sound-studio",
   "productName": "Sound Studio",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "private": true,
   "description": "Local-first audio analysis and sound/music generation with your ComfyUI.",
   "type": "module",

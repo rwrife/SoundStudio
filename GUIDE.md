@@ -29,6 +29,44 @@ Sound Studio never fakes audio. If ComfyUI is unavailable, a model is missing or
 
 ## Install and run
 
+### Install a release download
+
+Download the file for your computer from the [latest release](https://github.com/rwrife/SoundStudio/releases/latest). Release downloads don't need Node.js, npm or a copy of the source code.
+
+| Download ending in | For |
+|---|---|
+| `-win-x64.zip` | Windows 10 or 11, 64-bit Intel or AMD |
+| `-win-arm64.zip` | Windows on Arm |
+| `-mac-arm64.dmg` | macOS on Apple Silicon (M1 or later) |
+| `-linux-x64.tar.gz` | Linux, 64-bit Intel or AMD |
+
+Downloads are **not code-signed**, and the macOS build is **not notarized**, so Windows and macOS warn before the first launch.
+
+- **Windows:** extract the whole ZIP to a folder you own, such as `%LOCALAPPDATA%\Programs\Sound Studio`, then run `Sound Studio.exe`. Don't run it from inside the ZIP. If SmartScreen shows **Windows protected your PC**, choose **More info**, then **Run anyway**.
+- **macOS:** open the DMG and drag **Sound Studio** to **Applications**. On the first launch macOS blocks the app. Open **System Settings > Privacy & Security**, choose **Open Anyway** next to the Sound Studio message, and confirm. If macOS says the app is damaged, remove the download quarantine in Terminal, then open it again:
+
+  ```sh
+  xattr -dr com.apple.quarantine "/Applications/Sound Studio.app"
+  ```
+
+- **Linux:** extract the archive (`tar -xzf <download>.tar.gz`) and run `./sound-studio` in the extracted folder. If it doesn't open, run it from a terminal to see the error.
+
+Then follow [Set up ComfyUI](#set-up-comfyui) to generate, or [Decomposer](#decomposer) to analyse recordings. ComfyUI, model weights and the Decomposer analysis runtime are not part of the download, and each needs its own explicit setup. Managed analysis setup supports Windows x64, including x64 emulation on Windows on Arm.
+
+**Updating:** there is no auto-update. Download the new release and replace the old app folder or app. Your takes, analyses and settings stay in the profile folder.
+
+**Where your data is stored:** the profile folder holds takes, analyses, the managed analysis runtime, settings and logs (see [Storage and privacy](#storage-and-privacy)).
+
+| Platform | Profile folder |
+|---|---|
+| Windows | `%APPDATA%\Sound Studio` |
+| macOS | `~/Library/Application Support/Sound Studio` |
+| Linux | `~/.config/Sound Studio` |
+
+**Uninstalling:** quit Sound Studio, then delete the app folder (Windows or Linux) or **Sound Studio** from Applications (macOS). To also remove your takes, analyses and settings, delete the profile folder. ComfyUI and the models you downloaded for it are separate; remove them from your ComfyUI folder if you no longer need them.
+
+### Run from source
+
 Use Node.js 22.12+ and npm from the repository root:
 
 ```powershell
@@ -238,6 +276,22 @@ Packages include generation, model settings and the Decomposer UI with its worke
 The **Desktop release** GitHub Actions workflow runs when a `v*` tag is pushed, or manually with an existing tag. The tag must exactly match `v` plus the `package.json` version. It runs shared tests and desktop smoke checks, builds all four packages on matching-architecture runners, smoke-checks the packaged applications, and creates a **draft GitHub release** only after every build succeeds. Review the draft and publish it manually. Reusing an already-released tag fails rather than overwriting existing release assets. Relevant pull requests run the same builds and checks without creating a release.
 
 Windows and Linux **x86** release targets mean **x86-64 / x64**, not 32-bit x86. Downloads are currently unsigned and macOS builds are not notarized; the workflow does not claim operating-system trust or compatibility beyond its checks.
+
+### Release steps
+
+1. On a branch, set the new version in `package.json` and `package-lock.json` (for example `npm version 0.3.0 --no-git-tag-version`).
+2. Add release notes at `docs/release-notes/v<version>.md`: user-facing changes since the last release, with pull request numbers, and known limitations. Describe only what checks or users have verified. The workflow uses this file as the release description and fails early if it is missing.
+3. Update the install instructions above if downloads, platforms or setup changed. Merge the pull request once its checks pass on all four platforms.
+4. Tag the merge commit on `main` and push the tag:
+
+   ```sh
+   git tag v<version> <merge-commit>
+   git push origin v<version>
+   ```
+
+5. Wait for the **Desktop release** run to finish. It creates a draft release only if every build and packaged smoke check passes.
+6. Review the draft: one download for each of the four platforms with plausible sizes, and the expected notes. Download at least the Windows build and run it once on a machine without a development toolchain.
+7. Publish the draft. Publishing makes the downloads public and is the release owner's decision.
 
 ## Development and validation
 
